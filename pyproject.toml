@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "prompt-engineering-workbench"
+version = "0.1.0"
+description = "A DeepSeek-powered workbench for reproducible prompt engineering ablation experiments."
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/prompt_engineering_workbench"]
