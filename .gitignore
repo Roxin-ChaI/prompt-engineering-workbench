@@ -1,0 +1,53 @@
+# Python bytecode and caches
+**pycache**/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Test and coverage artifacts
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Ruff and type-checking caches
+.ruff_cache/
+.mypy_cache/
+.pyright/
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+
+# Experiment outputs
+outputs/
+runs/
+results/
+results_ablation/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+
+# IDE and editor files
+.idea/
+.vscode/
+*.code-workspace
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
