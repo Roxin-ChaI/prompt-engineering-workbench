@@ -47,3 +47,7 @@ class ToolRegistrationError(ToolExecutorError):
 
 class AgentStepError(PromptEngineeringWorkbenchError):
     """Raised when a single agent step cannot be assembled safely."""
+
+
+class AgentLoopError(PromptEngineeringWorkbenchError):
+    """Raised when a multi-step agent run is configured invalidly."""
