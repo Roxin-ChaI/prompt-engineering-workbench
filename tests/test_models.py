@@ -19,6 +19,7 @@ from prompt_engineering_workbench.models import (
     ModelToolCall,
     PromptBundle,
     ReasoningEffort,
+    TaskDefinition,
     ThinkingMode,
     TokenUsage,
     ToolCallRecord,
@@ -252,6 +253,12 @@ def model_factories() -> list[Callable[..., BaseModel]]:
             call_id="call-1",
             tool_name="tool",
             arguments={},
+            **extra,
+        ),
+        lambda **extra: TaskDefinition(
+            task_id="task-1",
+            environment=EnvironmentName.AIRLINE,
+            instruction="Help the user.",
             **extra,
         ),
         lambda **extra: TrajectoryStep(
@@ -728,3 +735,118 @@ def test_prompt_bundle_has_no_execution_or_sdk_surface() -> None:
     }
     assert not hasattr(bundle, "complete")
     assert not hasattr(bundle, "execute")
+
+
+def test_task_definition_creation_and_exact_serialization() -> None:
+    task = TaskDefinition(
+        task_id="task-1",
+        environment=EnvironmentName.AIRLINE,
+        instruction="Help the user.",
+    )
+
+    assert task.task_id == "task-1"
+    assert task.environment is EnvironmentName.AIRLINE
+    assert task.instruction == "Help the user."
+    assert task.model_dump(mode="json") == {
+        "task_id": "task-1",
+        "environment": "airline",
+        "instruction": "Help the user.",
+    }
+    assert set(TaskDefinition.model_fields) == {
+        "task_id",
+        "environment",
+        "instruction",
+    }
+
+
+def test_task_definition_strips_only_outer_whitespace() -> None:
+    instruction = "  First line.\n  Second  line, unchanged.  \n"
+
+    task = TaskDefinition(
+        task_id="  task-7  ",
+        environment=EnvironmentName.RETAIL,
+        instruction=instruction,
+    )
+
+    assert task.task_id == "task-7"
+    assert task.instruction == "First line.\n  Second  line, unchanged."
+
+
+@pytest.mark.parametrize("field_name", ["task_id", "instruction"])
+@pytest.mark.parametrize("invalid_value", ["", " ", "\t\n"])
+def test_task_definition_rejects_blank_strings(
+    field_name: str,
+    invalid_value: str,
+) -> None:
+    values: dict[str, object] = {
+        "task_id": "task-1",
+        "environment": EnvironmentName.AIRLINE,
+        "instruction": "Help the user.",
+    }
+    values[field_name] = invalid_value
+
+    with pytest.raises(ValidationError):
+        TaskDefinition.model_validate(values)
+
+
+def test_task_definition_rejects_unknown_environment() -> None:
+    with pytest.raises(ValidationError):
+        TaskDefinition(
+            task_id="task-1",
+            environment="unknown",
+            instruction="Help the user.",
+        )
+
+
+def test_task_definition_rejects_unknown_fields() -> None:
+    with pytest.raises(ValidationError):
+        TaskDefinition.model_validate(
+            {
+                "task_id": "task-1",
+                "environment": "airline",
+                "instruction": "Help the user.",
+                "reward": 1.0,
+            }
+        )
+
+
+def test_task_definition_is_frozen() -> None:
+    task = TaskDefinition(
+        task_id="task-1",
+        environment=EnvironmentName.AIRLINE,
+        instruction="Help the user.",
+    )
+
+    with pytest.raises(ValidationError):
+        task.instruction = "Changed."
+
+
+def test_task_definition_has_no_execution_or_scoring_surface() -> None:
+    task = TaskDefinition(
+        task_id="task-1",
+        environment=EnvironmentName.AIRLINE,
+        instruction="Help the user.",
+    )
+    payload = task.model_dump_json()
+
+    assert not hasattr(task, "tool_executor")
+    assert not hasattr(task, "user_simulator")
+    assert not hasattr(task, "reward")
+    assert not hasattr(task, "completed")
+    assert not hasattr(task, "trajectory")
+    assert not hasattr(task, "prompt_bundle")
+    assert "api_key" not in payload.lower()
+    assert "sdk" not in payload.lower()
+
+
+def test_task_definition_serialization_is_stable() -> None:
+    values = {
+        "task_id": "task-1",
+        "environment": EnvironmentName.RETAIL,
+        "instruction": "Line one.\nLine two.",
+    }
+
+    first = TaskDefinition(**values)
+    second = TaskDefinition(**values)
+
+    assert first.model_dump_json() == second.model_dump_json()

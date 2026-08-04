@@ -33,6 +33,20 @@ class EnvironmentName(StrEnum):
     RETAIL = "retail"
 
 
+class TaskDefinition(BaseModel):
+    """Immutable task input for one environment-backed experiment."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        str_strip_whitespace=True,
+    )
+
+    task_id: str = Field(min_length=1)
+    environment: EnvironmentName
+    instruction: str = Field(min_length=1)
+
+
 class MessageRole(StrEnum):
     """Roles used in normalized conversation messages."""
 
