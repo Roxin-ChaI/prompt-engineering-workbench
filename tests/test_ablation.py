@@ -26,11 +26,9 @@ IMPLEMENTED_VARIANTS = (
     ExperimentVariant.BASELINE,
     *TONE_VARIANTS,
     ExperimentVariant.WIKI_RANDOM,
-)
-UNIMPLEMENTED_VARIANTS = (
     ExperimentVariant.NO_TOOL_DESC,
-    ExperimentVariant.ALL_ABLATIONS,
 )
+UNIMPLEMENTED_VARIANTS = (ExperimentVariant.ALL_ABLATIONS,)
 
 
 def make_bundle() -> PromptBundle:
@@ -780,3 +778,280 @@ def test_wiki_then_baseline_does_not_change_baseline_result() -> None:
 
     assert actual == expected
     assert actual.wiki_rules == bundle.wiki_rules
+
+
+def test_no_tool_desc_removes_only_tool_and_parameter_descriptions() -> None:
+    bundle = make_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+
+    assert isinstance(result, PromptBundle)
+    assert result is not bundle
+    assert result.system_prompt == bundle.system_prompt
+    assert result.wiki_rules == bundle.wiki_rules
+    assert [tool.name for tool in result.tools] == ["lookup", "notify"]
+    assert all(tool.description is None for tool in result.tools)
+    assert [
+        (
+            parameter.name,
+            parameter.type,
+            parameter.required,
+            parameter.description,
+        )
+        for parameter in result.tools[0].parameters
+    ] == [
+        ("account_id", "string", True, None),
+        ("include_history", "boolean", False, None),
+    ]
+    assert [
+        (
+            parameter.name,
+            parameter.type,
+            parameter.required,
+            parameter.description,
+        )
+        for parameter in result.tools[1].parameters
+    ] == [("message", "string", True, None)]
+
+
+def test_no_tool_desc_does_not_modify_input_objects() -> None:
+    bundle = make_bundle()
+    before = bundle.model_dump()
+    tools = bundle.tools
+    first_tool = tools[0]
+    parameters = first_tool.parameters
+    first_parameter = parameters[0]
+
+    apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+
+    assert bundle.model_dump() == before
+    assert bundle.tools is tools
+    assert bundle.tools[0] is first_tool
+    assert bundle.tools[0].description == "Find an account"
+    assert bundle.tools[0].parameters is parameters
+    assert bundle.tools[0].parameters[0] is first_parameter
+    assert bundle.tools[0].parameters[0].description == "Account identifier"
+
+
+def test_no_tool_desc_creates_independent_tools_and_parameters() -> None:
+    bundle = make_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+
+    assert result.tools[0] is not bundle.tools[0]
+    assert result.tools[0].parameters is not bundle.tools[0].parameters
+    assert result.tools[0].parameters[0] is not bundle.tools[0].parameters[0]
+
+    result.tools[0].description = "Copy-only description"
+    result.tools[0].parameters[0].description = "Copy-only parameter"
+
+    assert bundle.tools[0].description == "Find an account"
+    assert bundle.tools[0].parameters[0].description == "Account identifier"
+
+
+def test_no_tool_desc_handles_empty_tools() -> None:
+    bundle = PromptBundle(
+        system_prompt="Keep the system prompt.",
+        wiki_rules=("Keep the rule.",),
+        tools=(),
+    )
+
+    result = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+
+    assert result is not bundle
+    assert result.system_prompt == bundle.system_prompt
+    assert result.wiki_rules == bundle.wiki_rules
+    assert result.tools == ()
+
+
+def test_no_tool_desc_handles_existing_none_and_parameterless_tools() -> None:
+    bundle = PromptBundle(
+        system_prompt="System.",
+        wiki_rules=("Rule.",),
+        tools=(
+            ToolDefinition(
+                name="already_plain",
+                description=None,
+                parameters=[],
+            ),
+            ToolDefinition(
+                name="mixed",
+                description="Remove this",
+                parameters=[
+                    ToolParameter(
+                        name="optional",
+                        type="string",
+                        description=None,
+                        required=False,
+                    ),
+                    ToolParameter(
+                        name="required",
+                        type="integer",
+                        description="Remove this too",
+                        required=True,
+                    ),
+                ],
+            ),
+        ),
+    )
+
+    result = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+
+    assert result is not bundle
+    assert [tool.name for tool in result.tools] == ["already_plain", "mixed"]
+    assert result.tools[0] is not bundle.tools[0]
+    assert result.tools[0].description is None
+    assert result.tools[0].parameters == []
+    assert [
+        (parameter.name, parameter.type, parameter.required, parameter.description)
+        for parameter in result.tools[1].parameters
+    ] == [
+        ("optional", "string", False, None),
+        ("required", "integer", True, None),
+    ]
+    assert result.tools[1].parameters[0] is not bundle.tools[1].parameters[0]
+
+
+def test_no_tool_desc_all_none_still_returns_fresh_nested_objects() -> None:
+    bundle = PromptBundle(
+        system_prompt="System.",
+        wiki_rules=("Rule.",),
+        tools=(
+            ToolDefinition(
+                name="plain",
+                description=None,
+                parameters=[
+                    ToolParameter(
+                        name="value",
+                        type="string",
+                        description=None,
+                    )
+                ],
+            ),
+        ),
+    )
+
+    result = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+
+    assert result == bundle
+    assert result is not bundle
+    assert result.tools[0] is not bundle.tools[0]
+    assert result.tools[0].parameters[0] is not bundle.tools[0].parameters[0]
+
+
+@pytest.mark.parametrize("seed", [0, 79])
+def test_no_tool_desc_accepts_nonnegative_seed(seed: int) -> None:
+    bundle = make_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC, seed=seed)
+
+    assert all(tool.description is None for tool in result.tools)
+
+
+def test_no_tool_desc_seed_does_not_affect_output() -> None:
+    bundle = make_bundle()
+
+    zero_seed = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC, seed=0)
+    positive_seed = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC, seed=83)
+
+    assert zero_seed == positive_seed
+
+
+def test_no_tool_desc_negative_seed_error_does_not_echo_descriptions() -> None:
+    bundle = PromptBundle(
+        system_prompt="SENSITIVE-SYSTEM",
+        wiki_rules=("SENSITIVE-WIKI",),
+        tools=(
+            ToolDefinition(
+                name="sensitive_tool",
+                description="SENSITIVE-TOOL-DESCRIPTION",
+                parameters=[
+                    ToolParameter(
+                        name="sensitive_parameter",
+                        type="string",
+                        description="SENSITIVE-PARAMETER-DESCRIPTION",
+                    )
+                ],
+            ),
+        ),
+    )
+
+    with pytest.raises(ExperimentValidationError) as exc_info:
+        apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC, seed=-1)
+
+    message = str(exc_info.value)
+    assert "SENSITIVE-TOOL-DESCRIPTION" not in message
+    assert "SENSITIVE-PARAMETER-DESCRIPTION" not in message
+    assert "SENSITIVE-SYSTEM" not in message
+
+
+def test_no_tool_desc_does_not_add_tool_data_or_tone_to_system_prompt() -> None:
+    bundle = make_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+
+    assert result.system_prompt == bundle.system_prompt
+    assert "<tone_guidance" not in result.system_prompt
+    assert bundle.tools[0].name not in result.system_prompt
+    assert bundle.tools[0].description not in result.system_prompt
+
+
+def test_no_tool_desc_does_not_randomize_wiki() -> None:
+    bundle = make_wiki_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC, seed=89)
+
+    assert result.wiki_rules == bundle.wiki_rules
+
+
+def test_no_tool_desc_does_not_use_external_effects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_effect(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"external effect is forbidden: {args}, {kwargs}")
+
+    monkeypatch.setattr(os, "getenv", fail_effect)
+    monkeypatch.setattr(builtins, "open", fail_effect)
+    monkeypatch.setattr(socket, "create_connection", fail_effect)
+    monkeypatch.setattr(DeepSeekModelClient, "complete", fail_effect)
+
+    result = apply_ablation(make_bundle(), ExperimentVariant.NO_TOOL_DESC)
+
+    assert isinstance(result, PromptBundle)
+
+
+def test_no_tool_desc_then_baseline_does_not_change_baseline_result() -> None:
+    bundle = make_bundle()
+
+    expected = apply_ablation(bundle, ExperimentVariant.BASELINE)
+    apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+    actual = apply_ablation(bundle, ExperimentVariant.BASELINE)
+
+    assert actual == expected
+    assert actual.tools[0].description == "Find an account"
+
+
+def test_wiki_then_no_tool_desc_calls_remain_independent() -> None:
+    bundle = make_wiki_bundle()
+
+    wiki_first = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=97)
+    plain_second = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+    plain_first = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+    wiki_second = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=97)
+
+    assert wiki_first == wiki_second
+    assert plain_first == plain_second
+    assert wiki_first.tools[0].description == "Find an account"
+    assert plain_first.wiki_rules == bundle.wiki_rules
+
+
+def test_repeated_no_tool_desc_calls_are_equal_and_independent() -> None:
+    bundle = make_bundle()
+
+    first = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+    second = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+
+    assert first == second
+    assert first is not second
+    assert first.tools[0] is not second.tools[0]
+    assert first.tools[0].parameters[0] is not second.tools[0].parameters[0]

@@ -3,7 +3,12 @@
 import random
 
 from prompt_engineering_workbench.exceptions import ExperimentValidationError
-from prompt_engineering_workbench.models import ExperimentVariant, PromptBundle
+from prompt_engineering_workbench.models import (
+    ExperimentVariant,
+    PromptBundle,
+    ToolDefinition,
+    ToolParameter,
+)
 
 _ASSERTIVE_TONE_GUIDANCE = """\
 Use a highly confident, emphatic, and decisive style. Prefer short, forceful
@@ -69,6 +74,11 @@ def apply_ablation(
                 seed=seed,
             ),
         )
+    if variant is ExperimentVariant.NO_TOOL_DESC:
+        return _copy_bundle(
+            bundle,
+            tools=_remove_tool_descriptions(bundle.tools),
+        )
 
     raise ExperimentValidationError(
         f"Ablation variant '{variant.value}' is not implemented."
@@ -80,14 +90,42 @@ def _copy_bundle(
     *,
     system_prompt: str | None = None,
     wiki_rules: tuple[str, ...] | None = None,
+    tools: tuple[ToolDefinition, ...] | None = None,
 ) -> PromptBundle:
     """Deep-copy prompt materials and optionally replace prompt fields."""
-    updates: dict[str, str | tuple[str, ...]] = {}
+    updates: dict[
+        str,
+        str | tuple[str, ...] | tuple[ToolDefinition, ...],
+    ] = {}
     if system_prompt is not None:
         updates["system_prompt"] = system_prompt
     if wiki_rules is not None:
         updates["wiki_rules"] = wiki_rules
+    if tools is not None:
+        updates["tools"] = tools
     return bundle.model_copy(update=updates, deep=True)
+
+
+def _remove_tool_descriptions(
+    tools: tuple[ToolDefinition, ...],
+) -> tuple[ToolDefinition, ...]:
+    """Return new tool definitions without natural-language descriptions."""
+    return tuple(
+        ToolDefinition(
+            name=tool.name,
+            description=None,
+            parameters=[
+                ToolParameter(
+                    name=parameter.name,
+                    type=parameter.type,
+                    description=None,
+                    required=parameter.required,
+                )
+                for parameter in tool.parameters
+            ],
+        )
+        for tool in tools
+    )
 
 
 def _randomize_wiki_rules(
