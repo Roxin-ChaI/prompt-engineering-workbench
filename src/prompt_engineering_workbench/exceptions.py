@@ -11,3 +11,27 @@ class ConfigurationError(PromptEngineeringWorkbenchError):
 
 class ExperimentValidationError(PromptEngineeringWorkbenchError):
     """Raised when an experiment definition violates application rules."""
+
+
+class ModelClientError(PromptEngineeringWorkbenchError):
+    """Base exception for model client failures."""
+
+
+class ModelAuthenticationError(ModelClientError):
+    """Raised when model authentication fails."""
+
+
+class ModelRateLimitError(ModelClientError):
+    """Raised when the model provider rejects a request due to rate limits."""
+
+
+class ModelTimeoutError(ModelClientError):
+    """Raised when a model request times out."""
+
+
+class ModelConnectionError(ModelClientError):
+    """Raised when the model provider cannot be reached."""
+
+
+class ModelResponseError(ModelClientError):
+    """Raised when the provider returns an unusable response."""

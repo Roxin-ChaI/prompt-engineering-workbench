@@ -1,8 +1,16 @@
 """Core contracts for prompt engineering experiments."""
 
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 MODEL_CONFIG = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -32,6 +40,28 @@ class MessageRole(StrEnum):
     USER = "user"
     ASSISTANT = "assistant"
     TOOL = "tool"
+
+
+class ThinkingMode(StrEnum):
+    """Whether DeepSeek thinking mode is enabled."""
+
+    ENABLED = "enabled"
+    DISABLED = "disabled"
+
+
+class ReasoningEffort(StrEnum):
+    """Supported reasoning effort levels."""
+
+    HIGH = "high"
+    MAX = "max"
+
+
+class ToolChoice(StrEnum):
+    """Supported model tool-selection policies."""
+
+    NONE = "none"
+    AUTO = "auto"
+    REQUIRED = "required"
 
 
 class ToolParameter(BaseModel):
@@ -79,6 +109,24 @@ class ToolDefinition(BaseModel):
         return self
 
 
+class ModelToolCall(BaseModel):
+    """Provider tool call data preserved for later dispatch."""
+
+    model_config = MODEL_CONFIG
+
+    call_id: str = Field(min_length=1)
+    tool_name: str = Field(min_length=1)
+    arguments_json: Annotated[str, StringConstraints(strip_whitespace=False)]
+
+    @field_validator("arguments_json")
+    @classmethod
+    def validate_arguments_json(cls, value: str) -> str:
+        """Preserve raw arguments while rejecting a blank value."""
+        if not value.strip():
+            raise ValueError("arguments_json must not be blank")
+        return value
+
+
 class ConversationMessage(BaseModel):
     """Normalized text message in an experiment trajectory."""
 
@@ -88,8 +136,10 @@ class ConversationMessage(BaseModel):
     content: str | None = None
     tool_call_id: str | None = None
     name: str | None = None
+    reasoning_content: str | None = None
+    tool_calls: list[ModelToolCall] = Field(default_factory=list)
 
-    @field_validator("content", "tool_call_id", "name")
+    @field_validator("tool_call_id", "name", "reasoning_content")
     @classmethod
     def validate_optional_text(cls, value: str | None) -> str | None:
         """Reject optional text fields when they contain only whitespace."""
@@ -100,16 +150,28 @@ class ConversationMessage(BaseModel):
     @model_validator(mode="after")
     def validate_role_fields(self) -> "ConversationMessage":
         """Enforce content and tool-call fields appropriate to the role."""
+        if self.role is MessageRole.ASSISTANT:
+            if self.tool_call_id is not None:
+                raise ValueError("assistant messages cannot include tool_call_id")
+            if not (self.content or self.reasoning_content or self.tool_calls):
+                raise ValueError("assistant messages require content or tool calls")
+            call_ids = [tool_call.call_id for tool_call in self.tool_calls]
+            if len(call_ids) != len(set(call_ids)):
+                raise ValueError("assistant tool call IDs must be unique")
+            return self
+
+        if not self.content:
+            raise ValueError("system, user, and tool messages require content")
         if self.role is MessageRole.TOOL:
-            if self.content is None:
-                raise ValueError("tool messages require content")
             if self.tool_call_id is None:
                 raise ValueError("tool messages require tool_call_id")
-        else:
-            if self.content is None:
-                raise ValueError("non-tool messages require content")
-            if self.tool_call_id is not None:
-                raise ValueError("non-tool messages cannot include tool_call_id")
+        elif self.tool_call_id is not None:
+            raise ValueError("system and user messages cannot include tool_call_id")
+
+        if self.reasoning_content is not None:
+            raise ValueError("only assistant messages can include reasoning_content")
+        if self.tool_calls:
+            raise ValueError("only assistant messages can include tool_calls")
         return self
 
 
@@ -226,3 +288,69 @@ class ExperimentResult(BaseModel):
     completed: bool
     steps: list[TrajectoryStep]
     metadata: dict[str, object] = Field(default_factory=dict)
+
+
+class ModelRequest(BaseModel):
+    """Provider-neutral request for one model completion."""
+
+    model_config = MODEL_CONFIG
+
+    messages: list[ConversationMessage] = Field(min_length=1)
+    tools: list[ToolDefinition] = Field(default_factory=list)
+    thinking: ThinkingMode = ThinkingMode.ENABLED
+    reasoning_effort: ReasoningEffort | None = None
+    tool_choice: ToolChoice = ToolChoice.AUTO
+    max_tokens: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_request_options(self) -> "ModelRequest":
+        """Require request options to be internally consistent."""
+        if self.thinking is ThinkingMode.DISABLED and self.reasoning_effort is not None:
+            raise ValueError("disabled thinking cannot include reasoning_effort")
+        if not self.tools and self.tool_choice is ToolChoice.REQUIRED:
+            raise ValueError("tool_choice required needs at least one tool")
+        return self
+
+
+class TokenUsage(BaseModel):
+    """Token counts reported by the model provider."""
+
+    model_config = MODEL_CONFIG
+
+    prompt_tokens: int = Field(ge=0)
+    completion_tokens: int = Field(ge=0)
+    total_tokens: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_total_tokens(self) -> "TokenUsage":
+        """Ensure the total is not smaller than either component."""
+        if self.total_tokens < max(self.prompt_tokens, self.completion_tokens):
+            raise ValueError("total_tokens cannot be smaller than token components")
+        return self
+
+
+class ModelResponse(BaseModel):
+    """Provider-neutral response from one model completion."""
+
+    model_config = MODEL_CONFIG
+
+    response_id: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    message: ConversationMessage
+    finish_reason: str | None = None
+    usage: TokenUsage | None = None
+
+    @field_validator("finish_reason")
+    @classmethod
+    def validate_finish_reason(cls, value: str | None) -> str | None:
+        """Reject a finish reason that contains only whitespace."""
+        if value == "":
+            raise ValueError("finish_reason must not be blank")
+        return value
+
+    @model_validator(mode="after")
+    def validate_assistant_message(self) -> "ModelResponse":
+        """Require the response message to use the assistant role."""
+        if self.message.role is not MessageRole.ASSISTANT:
+            raise ValueError("model responses require an assistant message")
+        return self

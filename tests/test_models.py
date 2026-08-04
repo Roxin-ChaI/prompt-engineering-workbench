@@ -14,7 +14,14 @@ from prompt_engineering_workbench.models import (
     ExperimentResult,
     ExperimentVariant,
     MessageRole,
+    ModelRequest,
+    ModelResponse,
+    ModelToolCall,
+    ReasoningEffort,
+    ThinkingMode,
+    TokenUsage,
     ToolCallRecord,
+    ToolChoice,
     ToolDefinition,
     ToolParameter,
     TrajectoryStep,
@@ -159,7 +166,7 @@ def test_no_tool_description_is_valid() -> None:
 
 @pytest.mark.parametrize(
     "role",
-    [MessageRole.SYSTEM, MessageRole.USER, MessageRole.ASSISTANT],
+    [MessageRole.SYSTEM, MessageRole.USER],
 )
 def test_non_tool_message_requires_content(role: MessageRole) -> None:
     with pytest.raises(ValidationError):
@@ -339,3 +346,268 @@ def test_trajectory_step_rejects_invalid_shape(
 ) -> None:
     with pytest.raises(ValidationError):
         model_factory()
+
+
+def make_model_response(
+    response_id: str = "response-1",
+    content: str = "done",
+) -> ModelResponse:
+    """Build a valid provider-neutral response for contract tests."""
+    return ModelResponse(
+        response_id=response_id,
+        model="deepseek-v4-flash",
+        message=ConversationMessage(
+            role=MessageRole.ASSISTANT,
+            content=content,
+        ),
+        finish_reason="stop",
+        usage=TokenUsage(
+            prompt_tokens=3,
+            completion_tokens=2,
+            total_tokens=5,
+        ),
+    )
+
+
+def test_thinking_mode_values_are_exact() -> None:
+    assert [mode.value for mode in ThinkingMode] == ["enabled", "disabled"]
+
+
+def test_reasoning_effort_values_are_exact() -> None:
+    assert [effort.value for effort in ReasoningEffort] == ["high", "max"]
+
+
+def test_tool_choice_values_are_exact() -> None:
+    assert [choice.value for choice in ToolChoice] == ["none", "auto", "required"]
+
+
+def test_assistant_text_message_is_valid() -> None:
+    message = ConversationMessage(
+        role=MessageRole.ASSISTANT,
+        content="answer",
+    )
+
+    assert message.content == "answer"
+
+
+def test_assistant_reasoning_only_message_is_valid() -> None:
+    message = ConversationMessage(
+        role=MessageRole.ASSISTANT,
+        reasoning_content="private reasoning",
+    )
+
+    assert message.content is None
+    assert message.reasoning_content == "private reasoning"
+
+
+def test_assistant_tool_call_only_message_is_valid() -> None:
+    tool_call = ModelToolCall(
+        call_id="call-1",
+        tool_name="lookup",
+        arguments_json='{"record_id": 1}',
+    )
+    message = ConversationMessage(
+        role=MessageRole.ASSISTANT,
+        content="",
+        tool_calls=[tool_call],
+    )
+
+    assert message.content == ""
+    assert message.tool_calls == [tool_call]
+
+
+def test_assistant_message_rejects_missing_content_and_calls() -> None:
+    with pytest.raises(ValidationError):
+        ConversationMessage(role=MessageRole.ASSISTANT)
+
+
+@pytest.mark.parametrize("role", [MessageRole.SYSTEM, MessageRole.USER])
+def test_system_and_user_reject_reasoning_content(role: MessageRole) -> None:
+    with pytest.raises(ValidationError):
+        ConversationMessage(
+            role=role,
+            content="content",
+            reasoning_content="reasoning",
+        )
+
+
+@pytest.mark.parametrize("role", [MessageRole.SYSTEM, MessageRole.USER])
+def test_system_and_user_reject_tool_calls(role: MessageRole) -> None:
+    with pytest.raises(ValidationError):
+        ConversationMessage(
+            role=role,
+            content="content",
+            tool_calls=[
+                ModelToolCall(
+                    call_id="call-1",
+                    tool_name="lookup",
+                    arguments_json="{}",
+                )
+            ],
+        )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"reasoning_content": "reasoning"},
+        {
+            "tool_calls": [
+                ModelToolCall(
+                    call_id="call-1",
+                    tool_name="lookup",
+                    arguments_json="{}",
+                )
+            ]
+        },
+    ],
+)
+def test_tool_message_rejects_assistant_fields(extra: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        ConversationMessage(
+            role=MessageRole.TOOL,
+            content="result",
+            tool_call_id="call-1",
+            **extra,
+        )
+
+
+def test_assistant_rejects_duplicate_tool_call_ids() -> None:
+    with pytest.raises(ValidationError):
+        ConversationMessage(
+            role=MessageRole.ASSISTANT,
+            tool_calls=[
+                ModelToolCall(
+                    call_id="call-1",
+                    tool_name="first",
+                    arguments_json="{}",
+                ),
+                ModelToolCall(
+                    call_id="call-1",
+                    tool_name="second",
+                    arguments_json="not-json",
+                ),
+            ],
+        )
+
+
+def test_model_tool_call_preserves_unparsed_arguments() -> None:
+    tool_call = ModelToolCall(
+        call_id="call-1",
+        tool_name="lookup",
+        arguments_json="  not-valid-json  ",
+    )
+
+    assert tool_call.arguments_json == "  not-valid-json  "
+
+
+def test_model_request_rejects_empty_messages() -> None:
+    with pytest.raises(ValidationError):
+        ModelRequest(messages=[])
+
+
+@pytest.mark.parametrize("max_tokens", [0, -1])
+def test_model_request_rejects_invalid_max_tokens(max_tokens: int) -> None:
+    with pytest.raises(ValidationError):
+        ModelRequest(messages=[make_message()], max_tokens=max_tokens)
+
+
+def test_disabled_thinking_rejects_reasoning_effort() -> None:
+    with pytest.raises(ValidationError):
+        ModelRequest(
+            messages=[make_message()],
+            thinking=ThinkingMode.DISABLED,
+            reasoning_effort=ReasoningEffort.HIGH,
+        )
+
+
+def test_required_tool_choice_requires_tools() -> None:
+    with pytest.raises(ValidationError):
+        ModelRequest(
+            messages=[make_message()],
+            tool_choice=ToolChoice.REQUIRED,
+        )
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": -1, "completion_tokens": 0, "total_tokens": 0},
+        {"prompt_tokens": 0, "completion_tokens": -1, "total_tokens": 0},
+        {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": -1},
+        {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 2},
+    ],
+)
+def test_token_usage_rejects_invalid_counts(usage: dict[str, int]) -> None:
+    with pytest.raises(ValidationError):
+        TokenUsage(**usage)
+
+
+def test_model_response_requires_assistant_message() -> None:
+    with pytest.raises(ValidationError):
+        ModelResponse(
+            response_id="response-1",
+            model="deepseek-v4-flash",
+            message=make_message(),
+        )
+
+
+def test_model_response_serializes_completely() -> None:
+    response = ModelResponse(
+        response_id="response-1",
+        model="deepseek-v4-flash",
+        message=ConversationMessage(
+            role=MessageRole.ASSISTANT,
+            reasoning_content="reasoning",
+            tool_calls=[
+                ModelToolCall(
+                    call_id="call-1",
+                    tool_name="lookup",
+                    arguments_json='{"record_id": 1}',
+                )
+            ],
+        ),
+        finish_reason="tool_calls",
+        usage=TokenUsage(
+            prompt_tokens=4,
+            completion_tokens=6,
+            total_tokens=10,
+        ),
+    )
+
+    payload = response.model_dump(mode="json")
+
+    assert json.loads(response.model_dump_json()) == payload
+    assert payload["message"]["reasoning_content"] == "reasoning"
+    assert payload["usage"]["total_tokens"] == 10
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda **extra: ModelToolCall(
+            call_id="call-1",
+            tool_name="lookup",
+            arguments_json="{}",
+            **extra,
+        ),
+        lambda **extra: ModelRequest(messages=[make_message()], **extra),
+        lambda **extra: TokenUsage(
+            prompt_tokens=1,
+            completion_tokens=1,
+            total_tokens=2,
+            **extra,
+        ),
+        lambda **extra: ModelResponse(
+            response_id="response-1",
+            model="deepseek-v4-flash",
+            message=ConversationMessage(role=MessageRole.ASSISTANT, content="done"),
+            **extra,
+        ),
+    ],
+)
+def test_new_models_reject_unknown_fields(
+    factory: Callable[..., BaseModel],
+) -> None:
+    with pytest.raises(ValidationError):
+        factory(unexpected=True)
