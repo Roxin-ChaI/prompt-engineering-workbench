@@ -7,7 +7,9 @@ name = "prompt-engineering-workbench"
 version = "0.1.0"
 description = "A DeepSeek-powered workbench for reproducible prompt engineering ablation experiments."
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pydantic>=2,<3",
+]
 
 [project.optional-dependencies]
 dev = [
