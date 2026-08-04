@@ -4,6 +4,7 @@ import builtins
 import os
 import random
 import socket
+from collections import Counter
 
 import pytest
 
@@ -21,9 +22,12 @@ TONE_VARIANTS = (
     ExperimentVariant.TONE_TRUMP,
     ExperimentVariant.TONE_CASUAL,
 )
-IMPLEMENTED_VARIANTS = (ExperimentVariant.BASELINE, *TONE_VARIANTS)
-UNIMPLEMENTED_VARIANTS = (
+IMPLEMENTED_VARIANTS = (
+    ExperimentVariant.BASELINE,
+    *TONE_VARIANTS,
     ExperimentVariant.WIKI_RANDOM,
+)
+UNIMPLEMENTED_VARIANTS = (
     ExperimentVariant.NO_TOOL_DESC,
     ExperimentVariant.ALL_ABLATIONS,
 )
@@ -530,3 +534,249 @@ def test_implemented_variants_do_not_modify_global_random_state(
     apply_ablation(make_bundle(), variant, seed=99)
 
     assert random.getstate() == state_before
+
+
+def make_wiki_bundle(
+    rules: tuple[str, ...] = (
+        "Rule one.",
+        "Rule two.",
+        "Rule three.",
+        "Rule four.",
+        "Rule five.",
+    ),
+) -> PromptBundle:
+    """Build prompt materials with a caller-selected rule sequence."""
+    bundle = make_bundle()
+    return PromptBundle(
+        system_prompt=bundle.system_prompt,
+        wiki_rules=rules,
+        tools=bundle.tools,
+    )
+
+
+def test_wiki_random_returns_new_bundle_and_changes_only_rule_order() -> None:
+    bundle = make_wiki_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=0)
+
+    assert isinstance(result, PromptBundle)
+    assert result is not bundle
+    assert result.system_prompt == bundle.system_prompt
+    assert isinstance(result.wiki_rules, tuple)
+    assert len(result.wiki_rules) == len(bundle.wiki_rules)
+    assert Counter(result.wiki_rules) == Counter(bundle.wiki_rules)
+    assert result.wiki_rules != bundle.wiki_rules
+    assert result.tools == bundle.tools
+
+
+def test_wiki_random_preserves_tools_descriptions_and_parameter_order() -> None:
+    bundle = make_wiki_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=11)
+
+    assert [tool.name for tool in result.tools] == ["lookup", "notify"]
+    assert [tool.description for tool in result.tools] == [
+        "Find an account",
+        "Notify the customer",
+    ]
+    assert [
+        (
+            parameter.name,
+            parameter.type,
+            parameter.description,
+            parameter.required,
+        )
+        for parameter in result.tools[0].parameters
+    ] == [
+        ("account_id", "string", "Account identifier", True),
+        ("include_history", "boolean", "Whether to include history", False),
+    ]
+
+
+def test_wiki_random_does_not_modify_input_objects() -> None:
+    bundle = make_wiki_bundle()
+    before = bundle.model_dump()
+    wiki_rules = bundle.wiki_rules
+    tools = bundle.tools
+    first_tool = tools[0]
+    parameters = first_tool.parameters
+    first_parameter = parameters[0]
+
+    apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=17)
+
+    assert bundle.model_dump() == before
+    assert bundle.wiki_rules is wiki_rules
+    assert bundle.tools is tools
+    assert bundle.tools[0] is first_tool
+    assert bundle.tools[0].parameters is parameters
+    assert bundle.tools[0].parameters[0] is first_parameter
+
+
+def test_wiki_random_deep_copies_mutable_nested_state() -> None:
+    bundle = make_wiki_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=23)
+
+    assert result.tools[0] is not bundle.tools[0]
+    assert result.tools[0].parameters is not bundle.tools[0].parameters
+    assert result.tools[0].parameters[0] is not bundle.tools[0].parameters[0]
+
+    result.tools[0].description = "Changed copy"
+    result.tools[0].parameters[0].description = "Changed parameter copy"
+    result.tools[0].parameters.append(ToolParameter(name="copy_only", type="string"))
+
+    assert bundle.tools[0].description == "Find an account"
+    assert bundle.tools[0].parameters[0].description == "Account identifier"
+    assert [parameter.name for parameter in bundle.tools[0].parameters] == [
+        "account_id",
+        "include_history",
+    ]
+
+
+def test_wiki_random_is_deterministic_for_same_seed() -> None:
+    bundle = make_wiki_bundle()
+
+    first = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=31)
+    second = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=31)
+
+    assert first == second
+    assert first is not second
+    assert first.tools[0] is not second.tools[0]
+
+
+def test_wiki_random_does_not_depend_on_call_order() -> None:
+    bundle = make_wiki_bundle()
+
+    expected = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=37)
+    apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=41)
+    apply_ablation(bundle, ExperimentVariant.TONE_CASUAL)
+    actual = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=37)
+
+    assert actual == expected
+
+
+@pytest.mark.parametrize("seed", [0, 53])
+def test_wiki_random_accepts_nonnegative_seed_and_changes_distinct_rules(
+    seed: int,
+) -> None:
+    bundle = make_wiki_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=seed)
+
+    assert result.wiki_rules != bundle.wiki_rules
+    assert Counter(result.wiki_rules) == Counter(bundle.wiki_rules)
+
+
+def test_wiki_random_negative_seed_error_does_not_echo_bundle_content() -> None:
+    bundle = PromptBundle(
+        system_prompt="SENSITIVE-WIKI-SYSTEM",
+        wiki_rules=("SENSITIVE-RULE-A", "SENSITIVE-RULE-B"),
+        tools=(
+            ToolDefinition(
+                name="sensitive_tool",
+                description=None,
+                parameters=[ToolParameter(name="sensitive_argument", type="string")],
+            ),
+        ),
+    )
+
+    with pytest.raises(ExperimentValidationError) as exc_info:
+        apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=-1)
+
+    message = str(exc_info.value)
+    assert "SENSITIVE-WIKI-SYSTEM" not in message
+    assert "SENSITIVE-RULE-A" not in message
+    assert "sensitive_argument" not in message
+
+
+def test_wiki_random_handles_single_rule() -> None:
+    bundle = make_wiki_bundle(("Only rule.",))
+
+    result = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=0)
+
+    assert result is not bundle
+    assert result.wiki_rules == ("Only rule.",)
+
+
+def test_wiki_random_handles_all_identical_rules() -> None:
+    bundle = make_wiki_bundle(("Repeat.", "Repeat.", "Repeat."))
+
+    result = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=7)
+
+    assert result.wiki_rules == bundle.wiki_rules
+    assert len(result.wiki_rules) == 3
+
+
+def test_wiki_random_preserves_duplicate_rule_multiset_and_text() -> None:
+    rules = ("Rule A", "Rule B", "Rule A", "Rule C")
+    bundle = make_wiki_bundle(rules)
+
+    result = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=13)
+
+    assert result.wiki_rules != rules
+    assert Counter(result.wiki_rules) == Counter(rules)
+    assert result.wiki_rules.count("Rule A") == 2
+    assert all(rule in rules for rule in result.wiki_rules)
+
+
+def test_two_fixed_seeds_can_produce_different_five_rule_orders() -> None:
+    bundle = make_wiki_bundle()
+
+    first = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=1)
+    second = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=2)
+
+    assert first.wiki_rules != second.wiki_rules
+    assert Counter(first.wiki_rules) == Counter(second.wiki_rules)
+
+
+def test_wiki_random_does_not_add_tone_or_embed_rules_in_system_prompt() -> None:
+    bundle = make_wiki_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=61)
+
+    assert result.system_prompt == bundle.system_prompt
+    assert "<tone_guidance" not in result.system_prompt
+    assert all(rule not in result.system_prompt for rule in bundle.wiki_rules)
+
+
+def test_wiki_random_does_not_use_external_effects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_effect(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"external effect is forbidden: {args}, {kwargs}")
+
+    monkeypatch.setattr(os, "getenv", fail_effect)
+    monkeypatch.setattr(builtins, "open", fail_effect)
+    monkeypatch.setattr(socket, "create_connection", fail_effect)
+    monkeypatch.setattr(DeepSeekModelClient, "complete", fail_effect)
+
+    result = apply_ablation(
+        make_wiki_bundle(),
+        ExperimentVariant.WIKI_RANDOM,
+        seed=67,
+    )
+
+    assert isinstance(result, PromptBundle)
+
+
+def test_tone_then_wiki_call_order_does_not_change_independent_results() -> None:
+    bundle = make_wiki_bundle()
+
+    tone_first = apply_ablation(bundle, ExperimentVariant.TONE_TRUMP)
+    wiki_second = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=71)
+    wiki_first = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=71)
+    tone_second = apply_ablation(bundle, ExperimentVariant.TONE_TRUMP)
+
+    assert tone_first == tone_second
+    assert wiki_first == wiki_second
+
+
+def test_wiki_then_baseline_does_not_change_baseline_result() -> None:
+    bundle = make_wiki_bundle()
+
+    expected = apply_ablation(bundle, ExperimentVariant.BASELINE)
+    apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=73)
+    actual = apply_ablation(bundle, ExperimentVariant.BASELINE)
+
+    assert actual == expected
+    assert actual.wiki_rules == bundle.wiki_rules

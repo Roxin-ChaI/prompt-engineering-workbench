@@ -1,5 +1,7 @@
 """Pure prompt ablation transformations."""
 
+import random
+
 from prompt_engineering_workbench.exceptions import ExperimentValidationError
 from prompt_engineering_workbench.models import ExperimentVariant, PromptBundle
 
@@ -59,6 +61,14 @@ def apply_ablation(
                 guidance=_CASUAL_TONE_GUIDANCE,
             ),
         )
+    if variant is ExperimentVariant.WIKI_RANDOM:
+        return _copy_bundle(
+            bundle,
+            wiki_rules=_randomize_wiki_rules(
+                bundle.wiki_rules,
+                seed=seed,
+            ),
+        )
 
     raise ExperimentValidationError(
         f"Ablation variant '{variant.value}' is not implemented."
@@ -69,12 +79,32 @@ def _copy_bundle(
     bundle: PromptBundle,
     *,
     system_prompt: str | None = None,
+    wiki_rules: tuple[str, ...] | None = None,
 ) -> PromptBundle:
-    """Deep-copy prompt materials and optionally replace the system prompt."""
-    updates: dict[str, str] = {}
+    """Deep-copy prompt materials and optionally replace prompt fields."""
+    updates: dict[str, str | tuple[str, ...]] = {}
     if system_prompt is not None:
         updates["system_prompt"] = system_prompt
+    if wiki_rules is not None:
+        updates["wiki_rules"] = wiki_rules
     return bundle.model_copy(update=updates, deep=True)
+
+
+def _randomize_wiki_rules(
+    rules: tuple[str, ...],
+    *,
+    seed: int,
+) -> tuple[str, ...]:
+    """Return a deterministic permutation without changing global random state."""
+    randomized = list(rules)
+    rng = random.Random(seed)
+    rng.shuffle(randomized)
+
+    randomized_rules = tuple(randomized)
+    has_distinct_rules = len(rules) > 1 and any(rule != rules[0] for rule in rules[1:])
+    if randomized_rules == rules and has_distinct_rules:
+        randomized_rules = (*rules[1:], rules[0])
+    return randomized_rules
 
 
 def _apply_tone_guidance(
