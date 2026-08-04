@@ -51,3 +51,7 @@ class AgentStepError(PromptEngineeringWorkbenchError):
 
 class AgentLoopError(PromptEngineeringWorkbenchError):
     """Raised when a multi-step agent run is configured invalidly."""
+
+
+class ExperimentOrchestrationError(PromptEngineeringWorkbenchError):
+    """Raised when single-task experiment boundaries are inconsistent."""
