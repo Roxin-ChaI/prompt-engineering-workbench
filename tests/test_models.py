@@ -17,6 +17,7 @@ from prompt_engineering_workbench.models import (
     ModelRequest,
     ModelResponse,
     ModelToolCall,
+    PromptBundle,
     ReasoningEffort,
     ThinkingMode,
     TokenUsage,
@@ -48,6 +49,17 @@ def make_message(**overrides: object) -> ConversationMessage:
     }
     values.update(overrides)
     return ConversationMessage.model_validate(values)
+
+
+def make_prompt_bundle(**overrides: object) -> PromptBundle:
+    """Build valid prompt materials with optional overrides."""
+    values: dict[str, object] = {
+        "system_prompt": "Be precise.",
+        "wiki_rules": ("First rule.",),
+        "tools": (),
+    }
+    values.update(overrides)
+    return PromptBundle.model_validate(values)
 
 
 def test_experiment_variant_values_are_exact() -> None:
@@ -226,6 +238,12 @@ def model_factories() -> list[Callable[..., BaseModel]]:
         lambda **extra: ConversationMessage(
             role=MessageRole.USER,
             content="hello",
+            **extra,
+        ),
+        lambda **extra: PromptBundle(
+            system_prompt="Be precise.",
+            wiki_rules=("First rule.",),
+            tools=(),
             **extra,
         ),
         lambda **extra: AblationSettings(**extra),
@@ -611,3 +629,102 @@ def test_new_models_reject_unknown_fields(
 ) -> None:
     with pytest.raises(ValidationError):
         factory(unexpected=True)
+
+
+def test_valid_prompt_bundle_creation() -> None:
+    tool = ToolDefinition(name="lookup", description="Find data", parameters=[])
+
+    bundle = make_prompt_bundle(tools=(tool,))
+
+    assert bundle.system_prompt == "Be precise."
+    assert bundle.wiki_rules == ("First rule.",)
+    assert bundle.tools == (tool,)
+
+
+def test_prompt_bundle_strips_system_prompt() -> None:
+    bundle = make_prompt_bundle(system_prompt="  Be precise.  ")
+
+    assert bundle.system_prompt == "Be precise."
+
+
+@pytest.mark.parametrize("system_prompt", ["", "   "])
+def test_prompt_bundle_rejects_blank_system_prompt(system_prompt: str) -> None:
+    with pytest.raises(ValidationError):
+        make_prompt_bundle(system_prompt=system_prompt)
+
+
+def test_prompt_bundle_strips_wiki_rules_and_preserves_order() -> None:
+    bundle = make_prompt_bundle(wiki_rules=("  First rule.  ", "\tSecond rule.\n"))
+
+    assert bundle.wiki_rules == ("First rule.", "Second rule.")
+
+
+def test_prompt_bundle_preserves_duplicate_wiki_rules() -> None:
+    bundle = make_prompt_bundle(wiki_rules=("Repeat.", "Repeat."))
+
+    assert bundle.wiki_rules == ("Repeat.", "Repeat.")
+
+
+def test_prompt_bundle_rejects_empty_wiki_rules() -> None:
+    with pytest.raises(ValidationError):
+        make_prompt_bundle(wiki_rules=())
+
+
+@pytest.mark.parametrize("rule", ["", "   "])
+def test_prompt_bundle_rejects_blank_wiki_rule(rule: str) -> None:
+    with pytest.raises(ValidationError):
+        make_prompt_bundle(wiki_rules=("Valid rule.", rule))
+
+
+def test_prompt_bundle_allows_empty_tools() -> None:
+    assert make_prompt_bundle(tools=()).tools == ()
+
+
+def test_prompt_bundle_preserves_tool_order() -> None:
+    first = ToolDefinition(name="first", description=None, parameters=[])
+    second = ToolDefinition(name="second", description=None, parameters=[])
+
+    bundle = make_prompt_bundle(tools=(first, second))
+
+    assert [tool.name for tool in bundle.tools] == ["first", "second"]
+
+
+def test_prompt_bundle_rejects_duplicate_tool_names() -> None:
+    first = ToolDefinition(name="lookup", description=None, parameters=[])
+    duplicate = ToolDefinition(name="lookup", description="Duplicate", parameters=[])
+
+    with pytest.raises(ValidationError):
+        make_prompt_bundle(tools=(first, duplicate))
+
+
+def test_prompt_bundle_rejects_unknown_fields() -> None:
+    with pytest.raises(ValidationError):
+        make_prompt_bundle(unexpected=True)
+
+
+def test_prompt_bundle_is_frozen() -> None:
+    bundle = make_prompt_bundle()
+
+    with pytest.raises(ValidationError):
+        bundle.system_prompt = "Changed"
+
+
+def test_prompt_bundle_serialization_has_only_declared_fields() -> None:
+    bundle = make_prompt_bundle()
+
+    payload = bundle.model_dump(mode="json")
+
+    assert set(payload) == {"system_prompt", "wiki_rules", "tools"}
+    assert "api_key" not in json.dumps(payload).lower()
+
+
+def test_prompt_bundle_has_no_execution_or_sdk_surface() -> None:
+    bundle = make_prompt_bundle()
+
+    assert set(PromptBundle.model_fields) == {
+        "system_prompt",
+        "wiki_rules",
+        "tools",
+    }
+    assert not hasattr(bundle, "complete")
+    assert not hasattr(bundle, "execute")

@@ -109,6 +109,31 @@ class ToolDefinition(BaseModel):
         return self
 
 
+class PromptBundle(BaseModel):
+    """Immutable prompt materials supplied to an ablation transform."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        str_strip_whitespace=True,
+    )
+
+    system_prompt: str = Field(min_length=1)
+    wiki_rules: tuple[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)],
+        ...,
+    ] = Field(min_length=1)
+    tools: tuple[ToolDefinition, ...]
+
+    @model_validator(mode="after")
+    def validate_unique_tool_names(self) -> "PromptBundle":
+        """Require tool names to be unique without changing their order."""
+        names = [tool.name for tool in self.tools]
+        if len(names) != len(set(names)):
+            raise ValueError("prompt bundle tool names must be unique")
+        return self
+
+
 class ModelToolCall(BaseModel):
     """Provider tool call data preserved for later dispatch."""
 
