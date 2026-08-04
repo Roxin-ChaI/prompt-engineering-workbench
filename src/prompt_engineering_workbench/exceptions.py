@@ -43,3 +43,7 @@ class ToolExecutorError(PromptEngineeringWorkbenchError):
 
 class ToolRegistrationError(ToolExecutorError):
     """Raised when a local tool handler registration is invalid."""
+
+
+class AgentStepError(PromptEngineeringWorkbenchError):
+    """Raised when a single agent step cannot be assembled safely."""
