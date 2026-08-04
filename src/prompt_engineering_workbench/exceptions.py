@@ -35,3 +35,11 @@ class ModelConnectionError(ModelClientError):
 
 class ModelResponseError(ModelClientError):
     """Raised when the provider returns an unusable response."""
+
+
+class ToolExecutorError(PromptEngineeringWorkbenchError):
+    """Base exception for tool executor failures."""
+
+
+class ToolRegistrationError(ToolExecutorError):
+    """Raised when a local tool handler registration is invalid."""
