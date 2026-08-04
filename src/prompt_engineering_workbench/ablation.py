@@ -79,10 +79,25 @@ def apply_ablation(
             bundle,
             tools=_remove_tool_descriptions(bundle.tools),
         )
+    if variant is ExperimentVariant.ALL_ABLATIONS:
+        transformed_system_prompt = _apply_tone_guidance(
+            bundle.system_prompt,
+            variant=variant,
+            guidance=_ASSERTIVE_TONE_GUIDANCE,
+        )
+        transformed_wiki_rules = _randomize_wiki_rules(
+            bundle.wiki_rules,
+            seed=seed,
+        )
+        transformed_tools = _remove_tool_descriptions(bundle.tools)
+        return _copy_bundle(
+            bundle,
+            system_prompt=transformed_system_prompt,
+            wiki_rules=transformed_wiki_rules,
+            tools=transformed_tools,
+        )
 
-    raise ExperimentValidationError(
-        f"Ablation variant '{variant.value}' is not implemented."
-    )
+    raise ExperimentValidationError(f"Unsupported experiment variant: {variant!s}")
 
 
 def _copy_bundle(

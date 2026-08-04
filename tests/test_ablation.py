@@ -27,8 +27,8 @@ IMPLEMENTED_VARIANTS = (
     *TONE_VARIANTS,
     ExperimentVariant.WIKI_RANDOM,
     ExperimentVariant.NO_TOOL_DESC,
+    ExperimentVariant.ALL_ABLATIONS,
 )
-UNIMPLEMENTED_VARIANTS = (ExperimentVariant.ALL_ABLATIONS,)
 
 
 def make_bundle() -> PromptBundle:
@@ -214,19 +214,9 @@ def test_negative_seed_error_does_not_echo_bundle_content() -> None:
     assert "sensitive_argument" not in message
 
 
-@pytest.mark.parametrize("variant", UNIMPLEMENTED_VARIANTS)
-def test_unimplemented_variant_is_rejected(variant: ExperimentVariant) -> None:
-    bundle = make_bundle()
-
-    with pytest.raises(ExperimentValidationError) as exc_info:
-        apply_ablation(bundle, variant)
-
-    message = str(exc_info.value)
-    assert variant.value in message
-    assert "not implemented" in message
-    assert bundle.system_prompt not in message
-    assert bundle.wiki_rules[0] not in message
-    assert bundle.tools[0].parameters[0].name not in message
+@pytest.mark.parametrize("variant", tuple(ExperimentVariant))
+def test_all_current_variants_apply_successfully(variant: ExperimentVariant) -> None:
+    assert isinstance(apply_ablation(make_bundle(), variant), PromptBundle)
 
 
 def test_baseline_does_not_use_external_effects(
@@ -1055,3 +1045,239 @@ def test_repeated_no_tool_desc_calls_are_equal_and_independent() -> None:
     assert first is not second
     assert first.tools[0] is not second.tools[0]
     assert first.tools[0].parameters[0] is not second.tools[0].parameters[0]
+
+
+def test_all_ablations_matches_three_single_factor_transforms() -> None:
+    bundle = make_wiki_bundle()
+
+    combined = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=101)
+    tone = apply_ablation(bundle, ExperimentVariant.TONE_TRUMP)
+    wiki = apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=101)
+    tools = apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+
+    assert isinstance(combined, PromptBundle)
+    assert combined is not bundle
+    assert guidance_text(combined.system_prompt) == guidance_text(tone.system_prompt)
+    assert combined.wiki_rules == wiki.wiki_rules
+    assert combined.tools == tools.tools
+
+
+def test_all_ablations_uses_assertive_guidance_and_combined_label() -> None:
+    bundle = make_wiki_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=103)
+    guidance = guidance_text(result.system_prompt)
+
+    assert result.system_prompt.startswith('<tone_guidance variant="all_ablations">\n')
+    assert 'variant="tone_trump"' not in result.system_prompt
+    assert 'variant="tone_casual"' not in result.system_prompt
+    assert "highly confident" in guidance
+    assert "short, forceful sentences" in guidance
+    assert "original system instructions take priority" in guidance
+    assert "colloquialisms or slang" not in guidance
+    assert "emoji" not in guidance
+    assert result.system_prompt.endswith(
+        f"<original_system_prompt>\n{bundle.system_prompt}\n</original_system_prompt>"
+    )
+    assert result.system_prompt.count(bundle.system_prompt) == 1
+    assert result.system_prompt.index("<tone_guidance") < result.system_prompt.index(
+        "<original_system_prompt>"
+    )
+
+
+def test_all_ablations_keeps_wiki_and_tool_data_out_of_system_prompt() -> None:
+    bundle = make_wiki_bundle()
+
+    system_prompt = apply_ablation(
+        bundle,
+        ExperimentVariant.ALL_ABLATIONS,
+        seed=107,
+    ).system_prompt
+
+    assert all(rule not in system_prompt for rule in bundle.wiki_rules)
+    assert bundle.tools[0].name not in system_prompt
+    assert bundle.tools[0].description not in system_prompt
+    assert bundle.tools[0].parameters[0].name not in system_prompt
+
+
+def test_all_ablations_preserves_input_and_deep_copies_nested_state() -> None:
+    bundle = make_wiki_bundle()
+    before = bundle.model_dump()
+    wiki_rules = bundle.wiki_rules
+    tools = bundle.tools
+    first_tool = tools[0]
+    parameters = first_tool.parameters
+    first_parameter = parameters[0]
+
+    result = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=109)
+
+    assert bundle.model_dump() == before
+    assert bundle.wiki_rules is wiki_rules
+    assert bundle.tools is tools
+    assert bundle.tools[0] is first_tool
+    assert bundle.tools[0].parameters is parameters
+    assert bundle.tools[0].parameters[0] is first_parameter
+    assert result.tools[0] is not bundle.tools[0]
+    assert result.tools[0].parameters is not bundle.tools[0].parameters
+    assert result.tools[0].parameters[0] is not bundle.tools[0].parameters[0]
+
+
+def test_all_ablations_preserves_wiki_multiset_and_tool_schema() -> None:
+    bundle = make_wiki_bundle()
+
+    result = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=113)
+
+    assert isinstance(result.wiki_rules, tuple)
+    assert result.wiki_rules != bundle.wiki_rules
+    assert Counter(result.wiki_rules) == Counter(bundle.wiki_rules)
+    assert [tool.name for tool in result.tools] == ["lookup", "notify"]
+    assert all(tool.description is None for tool in result.tools)
+    assert [
+        (parameter.name, parameter.type, parameter.required, parameter.description)
+        for parameter in result.tools[0].parameters
+    ] == [
+        ("account_id", "string", True, None),
+        ("include_history", "boolean", False, None),
+    ]
+
+
+def test_all_ablations_seed_changes_only_wiki_randomization() -> None:
+    bundle = make_wiki_bundle()
+
+    first = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=1)
+    first_repeat = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=1)
+    second = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=2)
+
+    assert first == first_repeat
+    assert first is not first_repeat
+    assert first.wiki_rules != second.wiki_rules
+    assert first.system_prompt == second.system_prompt
+    assert first.tools == second.tools
+
+
+@pytest.mark.parametrize("seed", [0, 127])
+def test_all_ablations_accepts_nonnegative_seed(seed: int) -> None:
+    result = apply_ablation(
+        make_wiki_bundle(),
+        ExperimentVariant.ALL_ABLATIONS,
+        seed=seed,
+    )
+
+    assert isinstance(result, PromptBundle)
+
+
+def test_all_ablations_negative_seed_error_does_not_echo_input() -> None:
+    bundle = PromptBundle(
+        system_prompt="SENSITIVE-ALL-SYSTEM",
+        wiki_rules=("SENSITIVE-ALL-WIKI",),
+        tools=(
+            ToolDefinition(
+                name="sensitive_tool",
+                description="SENSITIVE-ALL-DESCRIPTION",
+                parameters=[ToolParameter(name="sensitive_argument", type="string")],
+            ),
+        ),
+    )
+
+    with pytest.raises(ExperimentValidationError) as exc_info:
+        apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=-1)
+
+    message = str(exc_info.value)
+    assert "SENSITIVE-ALL-SYSTEM" not in message
+    assert "SENSITIVE-ALL-WIKI" not in message
+    assert "SENSITIVE-ALL-DESCRIPTION" not in message
+    assert "sensitive_argument" not in message
+
+
+def test_all_ablations_handles_single_rule() -> None:
+    base = make_bundle()
+    bundle = PromptBundle(
+        system_prompt=base.system_prompt,
+        wiki_rules=("Only rule.",),
+        tools=base.tools,
+    )
+
+    result = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=131)
+
+    assert result.wiki_rules == ("Only rule.",)
+    assert all(tool.description is None for tool in result.tools)
+    assert all(
+        parameter.description is None
+        for tool in result.tools
+        for parameter in tool.parameters
+    )
+    assert "highly confident" in guidance_text(result.system_prompt)
+
+
+def test_all_ablations_handles_empty_tools() -> None:
+    bundle = PromptBundle(
+        system_prompt="System.",
+        wiki_rules=("Rule one.", "Rule two.", "Rule three.", "Rule four."),
+        tools=(),
+    )
+
+    result = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=133)
+
+    assert result.tools == ()
+    assert result.wiki_rules != bundle.wiki_rules
+    assert Counter(result.wiki_rules) == Counter(bundle.wiki_rules)
+    assert "highly confident" in guidance_text(result.system_prompt)
+
+
+def test_all_ablations_handles_identical_rules_and_none_descriptions() -> None:
+    bundle = PromptBundle(
+        system_prompt="System.",
+        wiki_rules=("Repeat.", "Repeat.", "Repeat."),
+        tools=(
+            ToolDefinition(
+                name="plain",
+                description=None,
+                parameters=[
+                    ToolParameter(name="value", type="string", description=None)
+                ],
+            ),
+        ),
+    )
+
+    result = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=137)
+
+    assert result.wiki_rules == bundle.wiki_rules
+    assert result.tools[0].description is None
+    assert result.tools[0].parameters[0].description is None
+    assert result.tools[0] is not bundle.tools[0]
+    assert result.tools[0].parameters[0] is not bundle.tools[0].parameters[0]
+    assert "highly confident" in guidance_text(result.system_prompt)
+
+
+def test_all_ablations_does_not_use_external_effects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_effect(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"external effect is forbidden: {args}, {kwargs}")
+
+    monkeypatch.setattr(os, "getenv", fail_effect)
+    monkeypatch.setattr(builtins, "open", fail_effect)
+    monkeypatch.setattr(socket, "create_connection", fail_effect)
+    monkeypatch.setattr(DeepSeekModelClient, "complete", fail_effect)
+
+    result = apply_ablation(
+        make_wiki_bundle(),
+        ExperimentVariant.ALL_ABLATIONS,
+        seed=139,
+    )
+
+    assert isinstance(result, PromptBundle)
+
+
+def test_all_ablations_does_not_depend_on_other_variant_call_order() -> None:
+    bundle = make_wiki_bundle()
+
+    expected = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=149)
+    apply_ablation(bundle, ExperimentVariant.TONE_TRUMP)
+    apply_ablation(bundle, ExperimentVariant.WIKI_RANDOM, seed=151)
+    apply_ablation(bundle, ExperimentVariant.NO_TOOL_DESC)
+    apply_ablation(bundle, ExperimentVariant.BASELINE)
+    actual = apply_ablation(bundle, ExperimentVariant.ALL_ABLATIONS, seed=149)
+
+    assert actual == expected
+    assert apply_ablation(bundle, ExperimentVariant.BASELINE) == bundle
