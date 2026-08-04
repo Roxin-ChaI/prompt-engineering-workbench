@@ -6,7 +6,7 @@
 
 首个版本 `v0.1.0` 的目标是：
 
-- 在 Windows 10/11 与 PowerShell 中完成安装、测试和运行；
+- 在 macOS Terminal 或兼容 shell 中完成安装、测试和运行；
 - 使用 DeepSeek OpenAI-compatible API 作为唯一真实模型适配器；
 - 支持 baseline、提示模板、语气/组织/工具描述等可组合变体；
 - 在可控任务环境中运行多轮模型与工具交互；
@@ -20,24 +20,24 @@
 
 目标工具链：
 
-- Windows 10/11；
+- macOS；
 - Python 3.12；
-- Git for Windows；
-- PowerShell；
+- Git；
+- zsh 或兼容 shell；
 - 项目内虚拟环境 `.venv`。
 
 标准命令统一采用：
 
-```powershell
-py -3.12 -m venv .venv
-\.\.venv\Scripts\python.exe -m pip install --upgrade pip
-\.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-\.\.venv\Scripts\pytest.exe
-\.\.venv\Scripts\ruff.exe check .
-\.\.venv\Scripts\ruff.exe format --check .
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m pytest
+.venv/bin/python -m ruff check .
+.venv/bin/python -m ruff format --check .
 ```
 
-开始实现前必须先解决本机当前无法识别 `py -3.12` 的问题。不能用其他 Python 版本悄悄生成虚拟环境。
+开始实现前必须确认本机可识别 `python3.12`。不能用其他 Python 版本悄悄生成虚拟环境。
 
 ## 3. 独立架构
 
@@ -146,10 +146,10 @@ Fake client 应能按步骤返回预编排响应，并模拟：普通文本、�
 
 每个功能提交至少满足相关测试；合并和发布前执行：
 
-```powershell
-\.\.venv\Scripts\pytest.exe
-\.\.venv\Scripts\ruff.exe check .
-\.\.venv\Scripts\ruff.exe format --check .
+```bash
+.venv/bin/python -m pytest
+.venv/bin/python -m ruff check .
+.venv/bin/python -m ruff format --check .
 ```
 
 CI 额外扫描被跟踪文件中的密钥模式，并验证默认测试没有网络依赖。
@@ -158,9 +158,9 @@ CI 额外扫描被跟踪文件中的密钥模式，并验证默认测试没有�
 
 ### Phase 1：项目初始化
 
-交付物：Python 包元数据、开发依赖、README、`.gitignore`、最小包骨架和 Windows 使用说明。
+交付物：Python 包元数据、开发依赖、README、`.gitignore`、最小包骨架和 macOS 使用说明。
 
-验收标准：Python 3.12 虚拟环境可创建；可编辑安装成功；pytest 和 Ruff 可从 `.venv\Scripts` 运行；`.env` 与结果目录不被跟踪。
+验收标准：Python 3.12 虚拟环境可创建；可编辑安装成功；pytest 和 Ruff 可通过 `.venv/bin/python` 运行；`.env` 与结果目录不被跟踪。
 
 ### Phase 2：上游研究
 
@@ -194,7 +194,7 @@ CI 额外扫描被跟踪文件中的密钥模式，并验证默认测试没有�
 
 ### Phase 7：CLI
 
-交付物：`run`、`compare`、`inspect` 三个子命令及 Windows 示例。
+交付物：`run`、`compare`、`inspect` 三个子命令及 macOS 示例。
 
 验收标准：帮助信息清晰；非法参数返回非零状态；路径使用 `pathlib`；CLI 集成测试完全离线。
 
@@ -202,7 +202,7 @@ CI 额外扫描被跟踪文件中的密钥模式，并验证默认测试没有�
 
 交付物：覆盖率补强、用户文档、贡献指南、GitHub Actions、变更日志和发布检查表。
 
-验收标准：pytest 与 Ruff 全绿；CI 使用 Python 3.12/Windows runner；密钥扫描通过；手工确认后创建 `v0.1.0` 标签和 GitHub Release。
+验收标准：pytest 与 Ruff 全绿；CI 使用 Python 3.12/macOS runner；密钥扫描通过；手工确认后创建 `v0.1.0` 标签和 GitHub Release。
 
 ## 7. 建议 Commit 序列
 
@@ -214,7 +214,7 @@ CI 额外扫描被跟踪文件中的密钥模式，并验证默认测试没有�
 | 2 | 1 | `chore: configure python package metadata` | 配置 Python 3.12 包元数据和入口点 |
 | 3 | 1 | `chore: add development dependencies` | 配置 pytest、Ruff 等开发依赖 |
 | 4 | 1 | `chore: ignore local and generated files` | 忽略 venv、密钥、缓存和实验输出 |
-| 5 | 1 | `docs: add project overview` | 写独立项目目标和 Windows 快速开始 |
+| 5 | 1 | `docs: add project overview` | 写独立项目目标和 macOS 快速开始 |
 | 6 | 2 | `docs: analyze upstream architecture` | 记录目标、结构、流程和测试思想 |
 | 7 | 2 | `docs: document experiment methodology` | 固化消融轴、对照条件和指标口径 |
 | 8 | 2 | `docs: plan deepseek provider migration` | 记录配置、安全与适配器边界 |
@@ -257,7 +257,7 @@ CI 额外扫描被跟踪文件中的密钥模式，并验证默认测试没有�
 | 45 | 7 | `feat: add result compare command` | 比较一个或多个运行结果 |
 | 46 | 7 | `feat: add run inspection command` | 检查配置、任务证据和失败原因 |
 | 47 | 7 | `test: cover console workflows` | 离线测试帮助、退出码和文件输出 |
-| 48 | 8 | `ci: add windows quality workflow` | 在 Windows/Python 3.12 执行 pytest 与 Ruff |
+| 48 | 8 | `ci: add macos quality workflow` | 在 macOS/Python 3.12 执行 pytest 与 Ruff |
 
 发布前还应根据实际剩余工作继续产生以下独立提交，而不是提前创建：文档示例、覆盖率补强、密钥扫描、贡献指南、变更日志、发布检查表。这样总历史可以自然达到 50 个左右有意义提交。
 
@@ -276,7 +276,7 @@ CI 额外扫描被跟踪文件中的密钥模式，并验证默认测试没有�
 
 ## 9. CI 与发布路线
 
-GitHub Actions 首先在 `windows-latest`、Python 3.12 上执行安装、pytest、Ruff check 和 Ruff format check。完成工程门禁后按以下顺序发布：
+GitHub Actions 首先在 `macos-latest`、Python 3.12 上执行安装、pytest、Ruff check 和 Ruff format check。完成工程门禁后按以下顺序发布：
 
 1. 更新 `CHANGELOG.md` 与发布检查表；
 2. 本机重新运行完整测试和 Ruff；
@@ -299,7 +299,7 @@ GitHub Actions 首先在 `windows-latest`、Python 3.12 上执行安装、pytest
 | 小样本产生误导结论 | 报告显示样本量、重复次数和置信提示，不内置“预期赢家” |
 | 结果覆盖或恢复污染证据 | run ID 隔离、原子写入、来源哈希和只追加恢复策略 |
 | Key 出现在日志或异常 | 字段白名单、配置脱敏、异常净化和 CI 密钥扫描 |
-| Windows 路径与编码问题 | 使用 `pathlib`、UTF-8 和 PowerShell 集成测试 |
+| macOS 路径与编码问题 | 使用 `pathlib`、UTF-8 和兼容 shell 集成测试 |
 | 提交数量目标诱发碎片化 | 以独立交付物和验证门禁为提交边界，不以数字作为完成标准 |
 
 ## 11. 当前阶段完成定义

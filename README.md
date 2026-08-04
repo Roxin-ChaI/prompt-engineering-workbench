@@ -40,19 +40,20 @@ model. The DeepSeek client has not been implemented yet.
 
 ## Development setup
 
-Use Windows PowerShell from the project directory:
+Use macOS Terminal or a compatible shell from
+`/Users/mac/Projects/prompt-engineering-workbench`:
 
-```powershell
-C:\Users\admin\AppData\Local\Programs\Python\Python312\python.exe -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
 ```
 
 Run the foundation checks with:
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m ruff format --check .
+```bash
+.venv/bin/python -m pytest
+.venv/bin/python -m ruff check .
+.venv/bin/python -m ruff format --check .
 ```
 
 ## Current status

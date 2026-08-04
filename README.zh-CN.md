@@ -36,21 +36,22 @@ API base 固定为 `https://api.deepseek.com`。
 API Key 不得提交到 Git。自动化测试不会访问真实模型。当前尚未实现
 DeepSeek 客户端。
 
-## Windows 开发环境
+## macOS 开发环境
 
-在项目目录中使用 Windows PowerShell：
+在 `/Users/mac/Projects/prompt-engineering-workbench` 中使用 macOS Terminal
+或兼容 shell：
 
-```powershell
-C:\Users\admin\AppData\Local\Programs\Python\Python312\python.exe -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
 ```
 
 执行基础质量检查：
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m ruff format --check .
+```bash
+.venv/bin/python -m pytest
+.venv/bin/python -m ruff check .
+.venv/bin/python -m ruff format --check .
 ```
 
 ## 当前状态
