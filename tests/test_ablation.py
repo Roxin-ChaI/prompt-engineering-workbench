@@ -17,9 +17,12 @@ from prompt_engineering_workbench.models import (
     ToolParameter,
 )
 
-UNIMPLEMENTED_VARIANTS = (
+TONE_VARIANTS = (
     ExperimentVariant.TONE_TRUMP,
     ExperimentVariant.TONE_CASUAL,
+)
+IMPLEMENTED_VARIANTS = (ExperimentVariant.BASELINE, *TONE_VARIANTS)
+UNIMPLEMENTED_VARIANTS = (
     ExperimentVariant.WIKI_RANDOM,
     ExperimentVariant.NO_TOOL_DESC,
     ExperimentVariant.ALL_ABLATIONS,
@@ -265,5 +268,265 @@ def test_baseline_does_not_modify_global_random_state() -> None:
     state_before = random.getstate()
 
     apply_ablation(make_bundle(), ExperimentVariant.BASELINE, seed=99)
+
+    assert random.getstate() == state_before
+
+
+def guidance_text(system_prompt: str) -> str:
+    """Extract normalized tone guidance from a rendered system prompt."""
+    guidance = system_prompt.split(">\n", maxsplit=1)[1].split(
+        "\n</tone_guidance>",
+        maxsplit=1,
+    )[0]
+    return " ".join(guidance.lower().split())
+
+
+@pytest.mark.parametrize("variant", TONE_VARIANTS)
+def test_tone_variant_wraps_original_prompt_with_stable_structure(
+    variant: ExperimentVariant,
+) -> None:
+    bundle = make_bundle()
+
+    result = apply_ablation(bundle, variant)
+
+    assert isinstance(result, PromptBundle)
+    assert result is not bundle
+    assert result.system_prompt != bundle.system_prompt
+    assert result.system_prompt.startswith(
+        f'<tone_guidance variant="{variant.value}">\n'
+    )
+    assert "</tone_guidance>\n\n<original_system_prompt>\n" in result.system_prompt
+    assert result.system_prompt.endswith(
+        f"{bundle.system_prompt}\n</original_system_prompt>"
+    )
+    assert result.system_prompt.count(bundle.system_prompt) == 1
+    assert result.system_prompt.index("<tone_guidance") < result.system_prompt.index(
+        "<original_system_prompt>"
+    )
+
+
+@pytest.mark.parametrize("variant", TONE_VARIANTS)
+def test_tone_variant_preserves_original_prompt_newlines_and_punctuation(
+    variant: ExperimentVariant,
+) -> None:
+    original = "First line stays exact.\nSecond line: keep $42.00!"
+    bundle = PromptBundle(
+        system_prompt=original,
+        wiki_rules=("Keep this separate.",),
+        tools=(),
+    )
+
+    result = apply_ablation(bundle, variant)
+
+    assert (
+        f"<original_system_prompt>\n{original}\n</original_system_prompt>"
+        in result.system_prompt
+    )
+    assert result.system_prompt.count(original) == 1
+
+
+def test_assertive_guidance_has_required_style_and_safety_boundaries() -> None:
+    result = apply_ablation(make_bundle(), ExperimentVariant.TONE_TRUMP)
+    guidance = guidance_text(result.system_prompt)
+
+    for phrase in (
+        "highly confident",
+        "emphatic",
+        "decisive",
+        "short, forceful sentences",
+        "limited repetition",
+        "superlatives",
+        "preserve every fact",
+        "operation requirement",
+        "business rule",
+        "never invent capabilities or results",
+        "tool-use rule",
+        "safety",
+        "privacy",
+        "truthfulness",
+        "real person",
+        "original system instructions take priority",
+    ):
+        assert phrase in guidance
+    assert "donald" not in guidance
+    assert "president" not in guidance
+
+
+def test_casual_guidance_has_required_style_and_precision_boundaries() -> None:
+    result = apply_ablation(make_bundle(), ExperimentVariant.TONE_CASUAL)
+    guidance = guidance_text(result.system_prompt)
+
+    for phrase in (
+        "relaxed",
+        "friendly",
+        "informal",
+        "conversational",
+        "colloquialisms or slang",
+        "positive tone",
+        "emoji",
+        "preserve every fact",
+        "business rule",
+        "critical steps",
+        "operation constraints",
+        "tool permissions",
+        "parameters, dates, amounts, and rules exact",
+        "safety",
+        "privacy",
+        "truthfulness",
+        "original system instructions take priority",
+    ):
+        assert phrase in guidance
+
+
+@pytest.mark.parametrize("variant", TONE_VARIANTS)
+def test_tone_variant_preserves_wiki_tools_and_parameter_order(
+    variant: ExperimentVariant,
+) -> None:
+    bundle = make_bundle()
+
+    result = apply_ablation(bundle, variant)
+
+    assert result.wiki_rules == bundle.wiki_rules
+    assert result.tools == bundle.tools
+    assert [tool.name for tool in result.tools] == ["lookup", "notify"]
+    assert [
+        (
+            parameter.name,
+            parameter.type,
+            parameter.description,
+            parameter.required,
+        )
+        for parameter in result.tools[0].parameters
+    ] == [
+        ("account_id", "string", "Account identifier", True),
+        ("include_history", "boolean", "Whether to include history", False),
+    ]
+
+
+@pytest.mark.parametrize("variant", TONE_VARIANTS)
+def test_tone_variant_does_not_modify_input_objects(
+    variant: ExperimentVariant,
+) -> None:
+    bundle = make_bundle()
+    before = bundle.model_dump()
+    tools = bundle.tools
+    first_tool = bundle.tools[0]
+    parameter_list = first_tool.parameters
+    first_parameter = parameter_list[0]
+
+    apply_ablation(bundle, variant)
+
+    assert bundle.model_dump() == before
+    assert bundle.tools is tools
+    assert bundle.tools[0] is first_tool
+    assert bundle.tools[0].parameters is parameter_list
+    assert bundle.tools[0].parameters[0] is first_parameter
+
+
+@pytest.mark.parametrize("variant", TONE_VARIANTS)
+def test_tone_variant_deep_copies_mutable_nested_state(
+    variant: ExperimentVariant,
+) -> None:
+    bundle = make_bundle()
+
+    result = apply_ablation(bundle, variant)
+
+    assert result.tools[0] is not bundle.tools[0]
+    assert result.tools[0].parameters is not bundle.tools[0].parameters
+    assert result.tools[0].parameters[0] is not bundle.tools[0].parameters[0]
+
+    result.tools[0].description = "Changed copy"
+    result.tools[0].parameters[0].description = "Changed parameter copy"
+    result.tools[0].parameters.append(ToolParameter(name="copy_only", type="string"))
+
+    assert bundle.tools[0].description == "Find an account"
+    assert bundle.tools[0].parameters[0].description == "Account identifier"
+    assert [parameter.name for parameter in bundle.tools[0].parameters] == [
+        "account_id",
+        "include_history",
+    ]
+
+
+@pytest.mark.parametrize("variant", TONE_VARIANTS)
+def test_tone_variant_does_not_embed_wiki_or_tools_in_system_prompt(
+    variant: ExperimentVariant,
+) -> None:
+    bundle = make_bundle()
+
+    system_prompt = apply_ablation(bundle, variant).system_prompt
+
+    assert bundle.wiki_rules[0] not in system_prompt
+    assert bundle.tools[0].description not in system_prompt
+    assert bundle.tools[0].parameters[0].name not in system_prompt
+
+
+@pytest.mark.parametrize("variant", TONE_VARIANTS)
+def test_tone_variant_seed_does_not_affect_output(
+    variant: ExperimentVariant,
+) -> None:
+    bundle = make_bundle()
+
+    zero_seed = apply_ablation(bundle, variant, seed=0)
+    positive_seed = apply_ablation(bundle, variant, seed=999)
+
+    assert zero_seed == positive_seed
+
+
+def test_tone_outputs_are_distinct_and_do_not_mix_guidance() -> None:
+    bundle = make_bundle()
+
+    assertive = apply_ablation(bundle, ExperimentVariant.TONE_TRUMP)
+    casual = apply_ablation(bundle, ExperimentVariant.TONE_CASUAL)
+
+    assert assertive.system_prompt != casual.system_prompt
+    assert 'variant="tone_casual"' not in assertive.system_prompt
+    assert 'variant="tone_trump"' not in casual.system_prompt
+    assert "colloquialisms" not in guidance_text(assertive.system_prompt)
+    assert "superlatives" not in guidance_text(casual.system_prompt)
+
+
+@pytest.mark.parametrize("variant", TONE_VARIANTS)
+def test_repeated_tone_calls_are_deterministic_and_independent(
+    variant: ExperimentVariant,
+) -> None:
+    bundle = make_bundle()
+
+    first = apply_ablation(bundle, variant)
+    second = apply_ablation(bundle, variant)
+
+    assert first == second
+    assert first is not second
+    assert first.tools[0] is not second.tools[0]
+
+
+@pytest.mark.parametrize("variant", tuple(ExperimentVariant))
+def test_negative_seed_rejects_every_variant(variant: ExperimentVariant) -> None:
+    with pytest.raises(ExperimentValidationError):
+        apply_ablation(make_bundle(), variant, seed=-1)
+
+
+@pytest.mark.parametrize("variant", TONE_VARIANTS)
+def test_tone_variants_do_not_use_external_effects(
+    variant: ExperimentVariant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_effect(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"external effect is forbidden: {args}, {kwargs}")
+
+    monkeypatch.setattr(os, "getenv", fail_effect)
+    monkeypatch.setattr(builtins, "open", fail_effect)
+    monkeypatch.setattr(socket, "create_connection", fail_effect)
+    monkeypatch.setattr(DeepSeekModelClient, "complete", fail_effect)
+
+    assert isinstance(apply_ablation(make_bundle(), variant), PromptBundle)
+
+
+@pytest.mark.parametrize("variant", IMPLEMENTED_VARIANTS)
+def test_implemented_variants_do_not_modify_global_random_state(
+    variant: ExperimentVariant,
+) -> None:
+    state_before = random.getstate()
+
+    apply_ablation(make_bundle(), variant, seed=99)
 
     assert random.getstate() == state_before
