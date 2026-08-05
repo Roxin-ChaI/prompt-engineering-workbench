@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install project and development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run Ruff lint
+        run: python -m ruff check .
+
+      - name: Run Ruff format check
+        run: python -m ruff format --check .
+
+      - name: Run test suite
+        run: python -m pytest
+
+      - name: Check module CLI
+        run: |
+          python -m prompt_engineering_workbench --help
+          python -m prompt_engineering_workbench report --help
+
+      - name: Check editable console script
+        run: |
+          prompt-engineering-workbench --help
+          prompt-engineering-workbench report --help
+
+      - name: Build and verify installed Wheel
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dist" .
+
+          set -- "$RUNNER_TEMP"/dist/*.whl
+          test "$#" -eq 1
+          test -f "$1"
+          wheel_path="$1"
+
+          python -m venv "$RUNNER_TEMP/wheel-venv"
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install "$wheel_path"
+
+          expected_version="$(
+            python -c 'import tomllib; from pathlib import Path; print(tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])'
+          )"
+
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel-venv/bin/python" - "$GITHUB_WORKSPACE" "$expected_version" <<'PY'
+          import importlib
+          import sys
+          from importlib import metadata
+          from pathlib import Path
+
+          checkout = Path(sys.argv[1]).resolve()
+          expected_version = sys.argv[2]
+          package = importlib.import_module("prompt_engineering_workbench")
+          package_file = Path(package.__file__).resolve()
+          assert package_file.is_relative_to(Path(sys.prefix).resolve())
+          assert not package_file.is_relative_to(checkout)
+
+          modules = (
+              "prompt_engineering_workbench.models",
+              "prompt_engineering_workbench.deepseek_client",
+              "prompt_engineering_workbench.ablation",
+              "prompt_engineering_workbench.agent_loop",
+              "prompt_engineering_workbench.experiment_runner",
+              "prompt_engineering_workbench.evaluation",
+              "prompt_engineering_workbench.persistence",
+              "prompt_engineering_workbench.batch_runner",
+              "prompt_engineering_workbench.result_reader",
+              "prompt_engineering_workbench.report",
+              "prompt_engineering_workbench.cli",
+          )
+          for module_name in modules:
+              importlib.import_module(module_name)
+
+          cli = importlib.import_module("prompt_engineering_workbench.cli")
+          assert callable(cli.main)
+          distribution = metadata.distribution("prompt-engineering-workbench")
+          assert distribution.version == expected_version
+          scripts = [
+              entry_point
+              for entry_point in distribution.entry_points
+              if entry_point.group == "console_scripts"
+              and entry_point.name == "prompt-engineering-workbench"
+          ]
+          assert len(scripts) == 1
+          assert scripts[0].value == "prompt_engineering_workbench.cli:main"
+          print("installed-wheel-imports-ok")
+          PY
+
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m prompt_engineering_workbench --help
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m prompt_engineering_workbench report --help
+          "$RUNNER_TEMP/wheel-venv/bin/prompt-engineering-workbench" --help
+          "$RUNNER_TEMP/wheel-venv/bin/prompt-engineering-workbench" report --help
