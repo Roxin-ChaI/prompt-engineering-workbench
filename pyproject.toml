@@ -6,7 +6,29 @@ build-backend = "hatchling.build"
 name = "prompt-engineering-workbench"
 version = "0.1.0"
 description = "A DeepSeek-powered workbench for reproducible prompt engineering ablation experiments."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
+keywords = [
+    "prompt-engineering",
+    "agent",
+    "tool-calling",
+    "deepseek",
+    "ablation",
+    "evaluation",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "pydantic>=2,<3",
     "openai>=1,<3",

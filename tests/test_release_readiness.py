@@ -11,6 +11,26 @@ import pytest
 _ROOT = Path(__file__).resolve().parents[1]
 _PYPROJECT_PATH = _ROOT / "pyproject.toml"
 _PACKAGE_PREFIX = "prompt_engineering_workbench"
+_RELEASE_FILES = (
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "CHANGELOG.md",
+)
+_KEYWORDS = {
+    "prompt-engineering",
+    "agent",
+    "tool-calling",
+    "deepseek",
+    "ablation",
+    "evaluation",
+}
+_REQUIRED_CLASSIFIERS = {
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+}
 _PRODUCTION_MODULES = (
     _PACKAGE_PREFIX,
     f"{_PACKAGE_PREFIX}.models",
@@ -47,13 +67,46 @@ def test_pyproject_release_metadata() -> None:
     assert project["name"] == "prompt-engineering-workbench"
     assert isinstance(project["version"], str)
     assert project["version"]
+    assert project["version"] == "0.1.0"
     package = importlib.import_module(_PACKAGE_PREFIX)
     assert project["version"] == package.__version__
+    assert project["readme"] == "README.md"
+    assert project["license"] == "Apache-2.0"
+    assert project["license-files"] == ["LICENSE"]
     assert project["requires-python"] == ">=3.12"
+    assert set(project["keywords"]) == _KEYWORDS
+    assert set(project["classifiers"]) >= _REQUIRED_CLASSIFIERS
     assert isinstance(build_system["requires"], list)
     assert build_system["requires"]
     assert isinstance(build_system["build-backend"], str)
     assert build_system["build-backend"]
+
+
+def test_release_document_files_and_license() -> None:
+    for relative_path in _RELEASE_FILES:
+        assert (_ROOT / relative_path).is_file()
+
+    license_text = (_ROOT / "LICENSE").read_text(encoding="utf-8")
+
+    assert "Apache License" in license_text
+    assert "Version 2.0, January 2004" in license_text
+    assert "APPENDIX: How to apply the Apache License to your work." in license_text
+    assert "END OF TERMS AND CONDITIONS" in license_text
+
+
+def test_release_readmes_have_stable_public_markers() -> None:
+    english = (_ROOT / "README.md").read_text(encoding="utf-8")
+    chinese = (_ROOT / "README.zh-CN.md").read_text(encoding="utf-8")
+
+    assert "[简体中文](README.zh-CN.md)" in english
+    assert "[English](README.md)" in chinese
+    for content in (english, chinese):
+        assert "0.1.0" in content
+        assert "report" in content
+        assert "--confirm-live-api" in content
+        assert "Apache License" in content
+    assert "independent reimplementation" in english
+    assert "独立重实现" in chinese
 
 
 def test_console_script_and_runtime_dependency_boundaries() -> None:
