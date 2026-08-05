@@ -75,6 +75,11 @@ def make_request(**overrides: object) -> ModelRequest:
     return ModelRequest.model_validate(values)
 
 
+def make_tool() -> ToolDefinition:
+    """Build one minimal tool for request-mapping tests."""
+    return ToolDefinition(name="lookup", description=None, parameters=[])
+
+
 def make_sdk_tool_call(
     call_id: object = "call-1",
     name: object = "lookup",
@@ -281,6 +286,60 @@ def test_tool_schema_and_choice_mapping() -> None:
             },
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("tool_choice", "expected"),
+    [
+        (ToolChoice.AUTO, "auto"),
+        (ToolChoice.REQUIRED, "required"),
+        (ToolChoice.NONE, "none"),
+    ],
+)
+def test_nonempty_tools_send_explicit_tool_choice(
+    tool_choice: ToolChoice,
+    expected: str,
+) -> None:
+    client, completions = build_client()
+
+    client.complete(make_request(tools=[make_tool()], tool_choice=tool_choice))
+
+    payload = completions.calls[0]
+    assert "tools" in payload
+    assert payload["tool_choice"] == expected
+
+
+def test_nonempty_tools_preserve_default_auto_tool_choice() -> None:
+    client, completions = build_client()
+
+    client.complete(make_request(tools=[make_tool()]))
+
+    payload = completions.calls[0]
+    assert "tools" in payload
+    assert payload["tool_choice"] == "auto"
+
+
+def test_nonempty_tools_omit_none_tool_choice_key() -> None:
+    client, completions = build_client()
+
+    client.complete(make_request(tools=[make_tool()], tool_choice=None))
+
+    payload = completions.calls[0]
+    assert "tools" in payload
+    assert "tool_choice" not in payload
+
+
+@pytest.mark.parametrize("tool_choice", [ToolChoice.AUTO, ToolChoice.NONE, None])
+def test_empty_tools_omit_tools_and_tool_choice(
+    tool_choice: ToolChoice | None,
+) -> None:
+    client, completions = build_client()
+
+    client.complete(make_request(tools=[], tool_choice=tool_choice))
+
+    payload = completions.calls[0]
+    assert "tools" not in payload
+    assert "tool_choice" not in payload
 
 
 def test_missing_tool_descriptions_stay_omitted() -> None:

@@ -556,6 +556,46 @@ def test_required_tool_choice_requires_tools() -> None:
         )
 
 
+def test_model_request_defaults_remain_stable() -> None:
+    request = ModelRequest(messages=[make_message()])
+
+    assert request.tools == []
+    assert request.thinking is ThinkingMode.ENABLED
+    assert request.reasoning_effort is None
+    assert request.tool_choice is ToolChoice.AUTO
+    assert request.max_tokens is None
+
+
+@pytest.mark.parametrize(
+    "tool_choice",
+    [ToolChoice.AUTO, ToolChoice.REQUIRED, ToolChoice.NONE, None],
+)
+def test_model_request_accepts_supported_tool_choices(
+    tool_choice: ToolChoice | None,
+) -> None:
+    request = ModelRequest(
+        messages=[make_message()],
+        tools=[ToolDefinition(name="lookup", description=None, parameters=[])],
+        tool_choice=tool_choice,
+    )
+
+    assert request.tool_choice is tool_choice
+
+
+def test_model_request_none_tool_choice_serialization_is_explicit() -> None:
+    request = ModelRequest(messages=[make_message()], tool_choice=None)
+    before = request.model_dump()
+
+    assert before["tool_choice"] is None
+    assert "tool_choice" not in request.model_dump(exclude_none=True)
+    assert request.model_dump() == before
+
+
+def test_model_request_rejects_unknown_tool_choice() -> None:
+    with pytest.raises(ValidationError):
+        ModelRequest(messages=[make_message()], tool_choice="sometimes")
+
+
 @pytest.mark.parametrize(
     "usage",
     [

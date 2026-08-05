@@ -86,7 +86,8 @@ class DeepSeekModelClient:
             payload["max_tokens"] = request.max_tokens
         if request.tools:
             payload["tools"] = [_serialize_tool(tool) for tool in request.tools]
-            payload["tool_choice"] = request.tool_choice.value
+            if request.tool_choice is not None:
+                payload["tool_choice"] = request.tool_choice.value
 
         try:
             response = self._client.chat.completions.create(**payload)

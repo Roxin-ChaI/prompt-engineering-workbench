@@ -348,7 +348,7 @@ class ModelRequest(BaseModel):
     tools: list[ToolDefinition] = Field(default_factory=list)
     thinking: ThinkingMode = ThinkingMode.ENABLED
     reasoning_effort: ReasoningEffort | None = None
-    tool_choice: ToolChoice = ToolChoice.AUTO
+    tool_choice: ToolChoice | None = ToolChoice.AUTO
     max_tokens: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")

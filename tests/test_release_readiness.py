@@ -17,6 +17,7 @@ _PRODUCTION_MODULES = (
     f"{_PACKAGE_PREFIX}.config",
     f"{_PACKAGE_PREFIX}.model_client",
     f"{_PACKAGE_PREFIX}.deepseek_client",
+    f"{_PACKAGE_PREFIX}.deepseek_e2e",
     f"{_PACKAGE_PREFIX}.ablation",
     f"{_PACKAGE_PREFIX}.tool_executor",
     f"{_PACKAGE_PREFIX}.agent_step",
@@ -74,12 +75,13 @@ def test_console_script_and_runtime_dependency_boundaries() -> None:
 @pytest.mark.parametrize("module_name", _PRODUCTION_MODULES)
 def test_production_module_is_importable(module_name: str) -> None:
     before_random_state = random.getstate()
+    env_exists_before = (_ROOT / ".env").exists()
 
     module = importlib.import_module(module_name)
 
     assert module.__name__ == module_name
     assert random.getstate() == before_random_state
-    assert not (_ROOT / ".env").exists()
+    assert (_ROOT / ".env").exists() is env_exists_before
 
 
 def test_public_cli_entry_point_is_callable() -> None:

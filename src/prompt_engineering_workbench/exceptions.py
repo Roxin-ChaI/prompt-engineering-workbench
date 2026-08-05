@@ -123,3 +123,7 @@ class ReportArtifactConflictError(ReportError):
 
 class ReportWriteError(ReportError):
     """Raised when a report cannot be written."""
+
+
+class DeepSeekE2EError(PromptEngineeringWorkbenchError):
+    """Raised when controlled live DeepSeek verification fails."""
