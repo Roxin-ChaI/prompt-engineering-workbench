@@ -329,6 +329,16 @@ class ExperimentResult(BaseModel):
     metadata: dict[str, object] = Field(default_factory=dict)
 
 
+class TaskEvaluation(BaseModel):
+    """Immutable externally evaluated outcome for one task."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reward: float = Field(allow_inf_nan=False)
+    completed: bool
+    metadata: dict[str, object] = Field(default_factory=dict)
+
+
 class ModelRequest(BaseModel):
     """Provider-neutral request for one model completion."""
 

@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from copy import deepcopy
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -20,6 +21,7 @@ from prompt_engineering_workbench.models import (
     PromptBundle,
     ReasoningEffort,
     TaskDefinition,
+    TaskEvaluation,
     ThinkingMode,
     TokenUsage,
     ToolCallRecord,
@@ -850,3 +852,105 @@ def test_task_definition_serialization_is_stable() -> None:
     second = TaskDefinition(**values)
 
     assert first.model_dump_json() == second.model_dump_json()
+
+
+@pytest.mark.parametrize("reward", [0.0, -2.5, 3.25])
+@pytest.mark.parametrize("completed", [True, False])
+def test_task_evaluation_accepts_finite_rewards_and_completion_states(
+    reward: float,
+    completed: bool,
+) -> None:
+    evaluation = TaskEvaluation(
+        reward=reward,
+        completed=completed,
+        metadata={"source": "offline", "details": {"attempt": 1}},
+    )
+
+    assert evaluation.reward == reward
+    assert evaluation.completed is completed
+    assert evaluation.metadata == {
+        "source": "offline",
+        "details": {"attempt": 1},
+    }
+
+
+@pytest.mark.parametrize("reward", [float("nan"), float("inf"), float("-inf")])
+def test_task_evaluation_rejects_non_finite_reward(reward: float) -> None:
+    with pytest.raises(ValidationError):
+        TaskEvaluation(reward=reward, completed=False)
+
+
+def test_task_evaluation_metadata_defaults_are_independent() -> None:
+    first = TaskEvaluation(reward=0.0, completed=False)
+    second = TaskEvaluation(reward=1.0, completed=True)
+
+    assert first.metadata == {}
+    assert second.metadata == {}
+    assert first.metadata is not second.metadata
+    first.metadata["local"] = True
+    assert second.metadata == {}
+
+
+def test_task_evaluation_preserves_supplied_metadata_without_mutating_input() -> None:
+    metadata: dict[str, object] = {"nested": {"values": [1, 2]}}
+    before = deepcopy(metadata)
+
+    evaluation = TaskEvaluation(
+        reward=0.5,
+        completed=True,
+        metadata=metadata,
+    )
+
+    assert evaluation.metadata == before
+    assert metadata == before
+
+
+def test_task_evaluation_rejects_non_string_metadata_keys() -> None:
+    with pytest.raises(ValidationError):
+        TaskEvaluation.model_validate(
+            {
+                "reward": 0.0,
+                "completed": False,
+                "metadata": {1: "invalid"},
+            }
+        )
+
+
+def test_task_evaluation_rejects_unknown_fields() -> None:
+    with pytest.raises(ValidationError):
+        TaskEvaluation(
+            reward=0.0,
+            completed=False,
+            unexpected=True,
+        )
+
+
+def test_task_evaluation_is_frozen() -> None:
+    evaluation = TaskEvaluation(reward=0.0, completed=False)
+
+    with pytest.raises(ValidationError):
+        evaluation.reward = 1.0
+
+
+def test_task_evaluation_serialization_has_only_declared_fields() -> None:
+    evaluation = TaskEvaluation(
+        reward=-1.0,
+        completed=True,
+        metadata={"reason": "verified"},
+    )
+
+    payload = evaluation.model_dump(mode="json")
+    encoded = json.dumps(payload)
+
+    assert payload == {
+        "reward": -1.0,
+        "completed": True,
+        "metadata": {"reason": "verified"},
+    }
+    assert set(TaskEvaluation.model_fields) == {
+        "reward",
+        "completed",
+        "metadata",
+    }
+    for forbidden in ("api_key", "sdk", "messages", "tool_executor"):
+        assert forbidden not in encoded.lower()

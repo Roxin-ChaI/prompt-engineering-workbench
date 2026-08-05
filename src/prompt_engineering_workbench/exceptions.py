@@ -55,3 +55,11 @@ class AgentLoopError(PromptEngineeringWorkbenchError):
 
 class ExperimentOrchestrationError(PromptEngineeringWorkbenchError):
     """Raised when single-task experiment boundaries are inconsistent."""
+
+
+class TaskEvaluatorError(PromptEngineeringWorkbenchError):
+    """Base exception for task evaluation failures."""
+
+
+class EvaluationContractError(TaskEvaluatorError):
+    """Raised when evaluation boundaries return inconsistent data."""
