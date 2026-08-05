@@ -79,3 +79,19 @@ class ResultArtifactConflictError(ResultPersistenceError):
 
 class ResultWriteError(ResultPersistenceError):
     """Raised when experiment artifacts cannot be written."""
+
+
+class BatchExperimentError(PromptEngineeringWorkbenchError):
+    """Base exception for batch experiment failures."""
+
+
+class BatchConfigurationError(BatchExperimentError):
+    """Raised when batch tasks do not match the experiment configuration."""
+
+
+class BatchResultContractError(BatchExperimentError):
+    """Raised when a per-task result does not match its requested task."""
+
+
+class BatchAnalysisError(BatchExperimentError):
+    """Raised when batch summary statistics cannot be computed safely."""
