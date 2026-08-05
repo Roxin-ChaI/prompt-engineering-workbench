@@ -95,3 +95,31 @@ class BatchResultContractError(BatchExperimentError):
 
 class BatchAnalysisError(BatchExperimentError):
     """Raised when batch summary statistics cannot be computed safely."""
+
+
+class ResultReadError(PromptEngineeringWorkbenchError):
+    """Base exception for reading persisted experiment results."""
+
+
+class ResultArtifactNotFoundError(ResultReadError):
+    """Raised when a requested experiment result file is unavailable."""
+
+
+class ResultDeserializationError(ResultReadError):
+    """Raised when a result file cannot be validated as ExperimentResult."""
+
+
+class ReportError(PromptEngineeringWorkbenchError):
+    """Base exception for readable report generation failures."""
+
+
+class ReportRenderingError(ReportError):
+    """Raised when report inputs are inconsistent."""
+
+
+class ReportArtifactConflictError(ReportError):
+    """Raised when the report output path already exists."""
+
+
+class ReportWriteError(ReportError):
+    """Raised when a report cannot be written."""
