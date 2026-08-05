@@ -63,3 +63,19 @@ class TaskEvaluatorError(PromptEngineeringWorkbenchError):
 
 class EvaluationContractError(TaskEvaluatorError):
     """Raised when evaluation boundaries return inconsistent data."""
+
+
+class ResultPersistenceError(PromptEngineeringWorkbenchError):
+    """Base exception for experiment result persistence failures."""
+
+
+class ResultSerializationError(ResultPersistenceError):
+    """Raised when an experiment result cannot be serialized safely."""
+
+
+class ResultArtifactConflictError(ResultPersistenceError):
+    """Raised when experiment artifacts already exist."""
+
+
+class ResultWriteError(ResultPersistenceError):
+    """Raised when experiment artifacts cannot be written."""
