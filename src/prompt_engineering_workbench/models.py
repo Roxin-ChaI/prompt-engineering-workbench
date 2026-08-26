@@ -13,6 +13,10 @@ from pydantic import (
 )
 
 MODEL_CONFIG = ConfigDict(extra="forbid", str_strip_whitespace=True)
+NonBlankCriterion = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1),
+]
 
 
 class ExperimentVariant(StrEnum):
@@ -33,6 +37,65 @@ class EnvironmentName(StrEnum):
     RETAIL = "retail"
 
 
+class TaskSuccessCriteria(BaseModel):
+    """Immutable, deterministic success conditions for one task."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        str_strip_whitespace=True,
+    )
+
+    require_final_response: bool = True
+    exact_response: NonBlankCriterion | None = None
+    required_response_substrings: tuple[NonBlankCriterion, ...] = ()
+    forbidden_response_substrings: tuple[NonBlankCriterion, ...] = ()
+    required_tool_names: tuple[NonBlankCriterion, ...] = ()
+    forbidden_tool_names: tuple[NonBlankCriterion, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_consistent_criteria(self) -> "TaskSuccessCriteria":
+        """Reject empty, duplicate, or deterministically conflicting criteria."""
+        sequence_fields = (
+            "required_response_substrings",
+            "forbidden_response_substrings",
+            "required_tool_names",
+            "forbidden_tool_names",
+        )
+        normalized: dict[str, tuple[str, ...]] = {}
+        for field_name in sequence_fields:
+            values = getattr(self, field_name)
+            normalized_values = tuple(value.strip().casefold() for value in values)
+            if len(normalized_values) != len(set(normalized_values)):
+                raise ValueError(f"{field_name} must not contain duplicates")
+            normalized[field_name] = normalized_values
+
+        if set(normalized["required_response_substrings"]) & set(
+            normalized["forbidden_response_substrings"]
+        ):
+            raise ValueError("response substring criteria must not conflict")
+        if set(normalized["required_tool_names"]) & set(
+            normalized["forbidden_tool_names"]
+        ):
+            raise ValueError("tool name criteria must not conflict")
+
+        if self.exact_response is not None:
+            exact_response = self.exact_response.strip().casefold()
+            if any(
+                forbidden in exact_response
+                for forbidden in normalized["forbidden_response_substrings"]
+            ):
+                raise ValueError("exact response conflicts with a forbidden substring")
+
+        if (
+            not self.require_final_response
+            and self.exact_response is None
+            and not any(getattr(self, field_name) for field_name in sequence_fields)
+        ):
+            raise ValueError("at least one success criterion is required")
+        return self
+
+
 class TaskDefinition(BaseModel):
     """Immutable task input for one environment-backed experiment."""
 
@@ -45,6 +108,10 @@ class TaskDefinition(BaseModel):
     task_id: str = Field(min_length=1)
     environment: EnvironmentName
     instruction: str = Field(min_length=1)
+    success_criteria: TaskSuccessCriteria | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
 
 
 class MessageRole(StrEnum):

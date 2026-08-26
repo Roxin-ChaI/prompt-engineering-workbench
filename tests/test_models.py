@@ -22,6 +22,7 @@ from prompt_engineering_workbench.models import (
     ReasoningEffort,
     TaskDefinition,
     TaskEvaluation,
+    TaskSuccessCriteria,
     ThinkingMode,
     TokenUsage,
     ToolCallRecord,
@@ -263,6 +264,7 @@ def model_factories() -> list[Callable[..., BaseModel]]:
             instruction="Help the user.",
             **extra,
         ),
+        lambda **extra: TaskSuccessCriteria(**extra),
         lambda **extra: TrajectoryStep(
             step_index=0,
             messages=[message],
@@ -789,6 +791,7 @@ def test_task_definition_creation_and_exact_serialization() -> None:
     assert task.task_id == "task-1"
     assert task.environment is EnvironmentName.AIRLINE
     assert task.instruction == "Help the user."
+    assert task.success_criteria is None
     assert task.model_dump(mode="json") == {
         "task_id": "task-1",
         "environment": "airline",
@@ -798,7 +801,138 @@ def test_task_definition_creation_and_exact_serialization() -> None:
         "task_id",
         "environment",
         "instruction",
+        "success_criteria",
     }
+
+
+def test_task_success_criteria_defaults_are_a_valid_final_response_contract() -> None:
+    criteria = TaskSuccessCriteria()
+
+    assert criteria.require_final_response is True
+    assert criteria.exact_response is None
+    assert criteria.required_response_substrings == ()
+    assert criteria.forbidden_response_substrings == ()
+    assert criteria.required_tool_names == ()
+    assert criteria.forbidden_tool_names == ()
+
+
+def test_task_success_criteria_accepts_combined_contract() -> None:
+    criteria = TaskSuccessCriteria(
+        require_final_response=True,
+        exact_response="  Completed successfully.  ",
+        required_response_substrings=("completed", "successfully"),
+        required_tool_names=("search",),
+        forbidden_tool_names=("delete",),
+    )
+
+    assert criteria.exact_response == "Completed successfully."
+    assert criteria.required_response_substrings == ("completed", "successfully")
+
+
+@pytest.mark.parametrize(
+    ("field_name", "invalid_value"),
+    [
+        ("exact_response", "   "),
+        ("required_response_substrings", ("valid", "\t")),
+        ("forbidden_response_substrings", ("\n",)),
+        ("required_tool_names", (" ",)),
+        ("forbidden_tool_names", ("valid", "")),
+    ],
+)
+def test_task_success_criteria_rejects_blank_strings(
+    field_name: str,
+    invalid_value: object,
+) -> None:
+    with pytest.raises(ValidationError):
+        TaskSuccessCriteria.model_validate({field_name: invalid_value})
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {
+            "required_response_substrings": ("Python",),
+            "forbidden_response_substrings": (" python ",),
+        },
+        {
+            "required_tool_names": ("search",),
+            "forbidden_tool_names": ("SEARCH",),
+        },
+        {
+            "exact_response": "Python is supported.",
+            "forbidden_response_substrings": (" PYTHON ",),
+        },
+    ],
+)
+def test_task_success_criteria_rejects_conflicts(values: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        TaskSuccessCriteria.model_validate(values)
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "required_response_substrings",
+        "forbidden_response_substrings",
+        "required_tool_names",
+        "forbidden_tool_names",
+    ],
+)
+def test_task_success_criteria_rejects_normalized_duplicates(
+    field_name: str,
+) -> None:
+    with pytest.raises(ValidationError):
+        TaskSuccessCriteria.model_validate({field_name: ("Python", " python ")})
+
+
+def test_task_success_criteria_rejects_empty_contract() -> None:
+    with pytest.raises(ValidationError):
+        TaskSuccessCriteria(require_final_response=False)
+
+
+def test_task_success_criteria_is_frozen() -> None:
+    criteria = TaskSuccessCriteria()
+
+    with pytest.raises(ValidationError):
+        criteria.require_final_response = False
+
+
+def test_task_definition_success_criteria_round_trips() -> None:
+    task = TaskDefinition(
+        task_id="task-1",
+        environment=EnvironmentName.RETAIL,
+        instruction="Find the order.",
+        success_criteria=TaskSuccessCriteria(
+            required_response_substrings=("order found",),
+            forbidden_response_substrings=("unknown",),
+            required_tool_names=("lookup_order",),
+        ),
+    )
+
+    payload = task.model_dump(mode="json")
+
+    assert payload["success_criteria"] == {
+        "require_final_response": True,
+        "exact_response": None,
+        "required_response_substrings": ["order found"],
+        "forbidden_response_substrings": ["unknown"],
+        "required_tool_names": ["lookup_order"],
+        "forbidden_tool_names": [],
+    }
+    assert TaskDefinition.model_validate(payload) == task
+
+
+def test_legacy_task_json_without_success_criteria_round_trips() -> None:
+    payload = {
+        "task_id": "task-1",
+        "environment": "airline",
+        "instruction": "Help the user.",
+    }
+
+    task = TaskDefinition.model_validate_json(json.dumps(payload))
+
+    assert task.success_criteria is None
+    assert task.model_dump(mode="json") == payload
 
 
 def test_task_definition_strips_only_outer_whitespace() -> None:

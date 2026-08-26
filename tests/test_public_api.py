@@ -36,6 +36,7 @@ from prompt_engineering_workbench import (
     TaskEvaluation,
     TaskEvaluatorError,
     TaskInstructionUserSimulator,
+    TaskSuccessCriteria,
     ThinkingMode,
     TokenUsage,
     ToolCallRecord,
@@ -82,6 +83,7 @@ def test_root_exports_complete_public_contract() -> None:
         TaskEvaluation,
         TaskEvaluatorError,
         TaskInstructionUserSimulator,
+        TaskSuccessCriteria,
         ThinkingMode,
         TokenUsage,
         ToolCallRecord,
@@ -112,6 +114,15 @@ def test_public_experiment_config_validates_inputs() -> None:
 
     assert config.task_ids == ["task-1", "task-2"]
     assert config.ablations == AblationSettings()
+
+
+def test_public_task_success_criteria_round_trips() -> None:
+    criteria = TaskSuccessCriteria(
+        required_response_substrings=("confirmed",),
+        required_tool_names=("lookup",),
+    )
+
+    assert TaskSuccessCriteria.model_validate(criteria.model_dump()) == criteria
 
 
 @pytest.mark.parametrize(
