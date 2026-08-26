@@ -24,6 +24,7 @@ from prompt_engineering_workbench import (
     TaskDefinition,
     TaskEvaluation,
     TaskEvaluatorError,
+    TaskInstructionUserSimulator,
 )
 from prompt_engineering_workbench.tool_executor import LocalToolExecutor
 from tests.fakes.fake_environment import FakeEnvironmentProvider
@@ -177,6 +178,37 @@ def test_runner_integrates_production_local_task_environment_once() -> None:
     assert isinstance(result, ExperimentResult)
     assert environment_provider.calls == [dependencies.task]
     assert len(dependencies.model_client.requests) == 1
+    assert len(dependencies.evaluator.calls) == 1
+
+
+def test_runner_integrates_production_single_turn_user_simulation() -> None:
+    dependencies = RunnerDependencies()
+    runner = PromptExperimentRunner(
+        dependencies.model_client,
+        LocalTaskEnvironmentProvider(dependencies.bundle.tools, {}),
+        TaskInstructionUserSimulator(),
+        dependencies.evaluator,
+    )
+
+    result = runner.run(
+        bundle=dependencies.bundle,
+        task=dependencies.task,
+        config=dependencies.config,
+    )
+
+    assert isinstance(result, ExperimentResult)
+    assert len(dependencies.model_client.requests) == 1
+    request = dependencies.model_client.requests[0]
+    assert request.messages[1] == ConversationMessage(
+        role=MessageRole.USER,
+        content=dependencies.task.instruction,
+    )
+    assert result.metadata["interaction"] == {
+        "completed": True,
+        "termination_reason": "user_done",
+        "agent_run_count": 1,
+        "step_count": 1,
+    }
     assert len(dependencies.evaluator.calls) == 1
 
 

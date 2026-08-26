@@ -4,16 +4,22 @@ import builtins
 import os
 import random
 import socket
+import subprocess
+from typing import cast
 
 import pytest
 
+from prompt_engineering_workbench.exceptions import ExperimentOrchestrationError
 from prompt_engineering_workbench.models import (
     ConversationMessage,
     EnvironmentName,
     MessageRole,
     TaskDefinition,
 )
-from prompt_engineering_workbench.user_simulator import UserSimulator
+from prompt_engineering_workbench.user_simulator import (
+    TaskInstructionUserSimulator,
+    UserSimulator,
+)
 from tests.fakes.fake_user_simulator import FakeUserSimulator
 
 
@@ -66,6 +72,101 @@ def test_user_simulator_runtime_protocol_checks() -> None:
     assert not isinstance(MissingStart(), UserSimulator)
     assert not isinstance(MissingRespond(), UserSimulator)
     assert not isinstance(object(), UserSimulator)
+
+
+def test_task_instruction_user_simulator_satisfies_protocol() -> None:
+    assert isinstance(TaskInstructionUserSimulator(), UserSimulator)
+
+
+def test_task_instruction_user_simulator_returns_exact_task_instruction() -> None:
+    simulator = TaskInstructionUserSimulator()
+    first = make_task("task-1")
+    equivalent = make_task("task-1")
+    other = make_task("task-2")
+
+    first_message = simulator.start(first)
+    equivalent_message = simulator.start(equivalent)
+    other_message = simulator.start(other)
+
+    assert first_message == equivalent_message
+    assert first_message is not equivalent_message
+    assert first_message.role is MessageRole.USER
+    assert first_message.content == first.instruction
+    assert other_message.content == other.instruction
+
+
+def test_task_instruction_user_simulator_ends_after_valid_assistant_turn() -> None:
+    simulator = TaskInstructionUserSimulator()
+    history = make_history()
+    before = tuple(message.model_dump() for message in history)
+
+    assert simulator.respond(history) is None
+    assert tuple(message.model_dump() for message in history) == before
+
+
+def test_task_instruction_user_simulator_rejects_invalid_task() -> None:
+    simulator = TaskInstructionUserSimulator()
+
+    with pytest.raises(
+        ExperimentOrchestrationError,
+        match="requires a valid task",
+    ):
+        simulator.start(cast(TaskDefinition, object()))
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        (),
+        [ConversationMessage(role=MessageRole.ASSISTANT, content="Assistant.")],
+        (ConversationMessage(role=MessageRole.USER, content="User."),),
+    ],
+)
+def test_task_instruction_user_simulator_rejects_invalid_state(
+    messages: object,
+) -> None:
+    simulator = TaskInstructionUserSimulator()
+
+    with pytest.raises(
+        ExperimentOrchestrationError,
+        match="invalid conversation state",
+    ):
+        simulator.respond(cast(tuple[ConversationMessage, ...], messages))
+
+
+def test_task_instruction_user_simulator_has_no_external_side_effects(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    simulator = TaskInstructionUserSimulator()
+    task = make_task()
+    history = make_history()
+    monkeypatch.chdir(tmp_path)
+    before = tuple(tmp_path.iterdir())
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"external effect is forbidden: {args}, {kwargs}")
+
+    monkeypatch.setattr(builtins, "open", forbidden)
+    monkeypatch.setattr(os, "getenv", forbidden)
+    monkeypatch.setattr(socket, "socket", forbidden)
+    monkeypatch.setattr(socket, "create_connection", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+
+    assert simulator.start(task).content == task.instruction
+    assert simulator.respond(history) is None
+    assert tuple(tmp_path.iterdir()) == before
+
+
+def test_task_instruction_user_simulator_does_not_modify_global_random_state() -> None:
+    state_before = random.getstate()
+    simulator = TaskInstructionUserSimulator()
+
+    simulator.start(make_task())
+    simulator.respond(make_history())
+
+    assert random.getstate() == state_before
 
 
 def test_fake_start_returns_messages_in_order_and_records_original_tasks() -> None:

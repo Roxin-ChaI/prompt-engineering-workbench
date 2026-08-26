@@ -51,7 +51,10 @@ from prompt_engineering_workbench.models import (
 )
 from prompt_engineering_workbench.runner import PromptExperimentRunner
 from prompt_engineering_workbench.tool_executor import ToolExecutor
-from prompt_engineering_workbench.user_simulator import UserSimulator
+from prompt_engineering_workbench.user_simulator import (
+    TaskInstructionUserSimulator,
+    UserSimulator,
+)
 
 __version__ = "0.1.0"
 
@@ -91,6 +94,7 @@ __all__ = [
     "TaskEvaluation",
     "TaskEvaluator",
     "TaskEvaluatorError",
+    "TaskInstructionUserSimulator",
     "ThinkingMode",
     "TokenUsage",
     "ToolCallRecord",
