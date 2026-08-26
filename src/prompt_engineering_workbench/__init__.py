@@ -1,5 +1,10 @@
 """Stable public contracts for the prompt engineering workbench."""
 
+from prompt_engineering_workbench.environment import (
+    EnvironmentProvider,
+    EnvironmentSession,
+)
+from prompt_engineering_workbench.evaluation import TaskEvaluator
 from prompt_engineering_workbench.exceptions import (
     AgentLoopError,
     AgentStepError,
@@ -43,6 +48,9 @@ from prompt_engineering_workbench.models import (
     ToolParameter,
     TrajectoryStep,
 )
+from prompt_engineering_workbench.runner import PromptExperimentRunner
+from prompt_engineering_workbench.tool_executor import ToolExecutor
+from prompt_engineering_workbench.user_simulator import UserSimulator
 
 __version__ = "0.1.0"
 
@@ -53,6 +61,8 @@ __all__ = [
     "ConfigurationError",
     "ConversationMessage",
     "EnvironmentName",
+    "EnvironmentProvider",
+    "EnvironmentSession",
     "EvaluationContractError",
     "ExperimentConfig",
     "ExperimentOrchestrationError",
@@ -72,19 +82,23 @@ __all__ = [
     "ModelToolCall",
     "PromptBundle",
     "PromptEngineeringWorkbenchError",
+    "PromptExperimentRunner",
     "PromptExperimentRunnerClosedError",
     "ReasoningEffort",
     "TaskDefinition",
     "TaskEvaluation",
+    "TaskEvaluator",
     "TaskEvaluatorError",
     "ThinkingMode",
     "TokenUsage",
     "ToolCallRecord",
     "ToolChoice",
     "ToolDefinition",
+    "ToolExecutor",
     "ToolExecutorError",
     "ToolParameter",
     "ToolRegistrationError",
     "TrajectoryStep",
+    "UserSimulator",
     "__version__",
 ]
