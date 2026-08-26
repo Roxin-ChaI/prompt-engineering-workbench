@@ -3,6 +3,7 @@
 from prompt_engineering_workbench.environment import (
     EnvironmentProvider,
     EnvironmentSession,
+    LocalTaskEnvironmentProvider,
 )
 from prompt_engineering_workbench.evaluation import TaskEvaluator
 from prompt_engineering_workbench.exceptions import (
@@ -69,6 +70,7 @@ __all__ = [
     "ExperimentResult",
     "ExperimentValidationError",
     "ExperimentVariant",
+    "LocalTaskEnvironmentProvider",
     "MessageRole",
     "ModelAuthenticationError",
     "ModelClient",

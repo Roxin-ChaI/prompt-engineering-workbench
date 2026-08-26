@@ -13,6 +13,7 @@ from prompt_engineering_workbench import (
     ExperimentResult,
     ExperimentValidationError,
     ExperimentVariant,
+    LocalTaskEnvironmentProvider,
     MessageRole,
     ModelClientError,
     ModelResponse,
@@ -145,6 +146,38 @@ def test_runner_executes_existing_pipeline_once_and_returns_structured_result() 
     assert len(dependencies.user_simulator.response_calls) == 1
     assert len(dependencies.evaluator.calls) == 1
     assert dependencies.evaluator.calls[0][0] is dependencies.task
+
+
+def test_runner_integrates_production_local_task_environment_once() -> None:
+    dependencies = RunnerDependencies()
+
+    class RecordingLocalTaskEnvironmentProvider(LocalTaskEnvironmentProvider):
+        def __init__(self) -> None:
+            super().__init__(dependencies.bundle.tools, {})
+            self.calls: list[TaskDefinition] = []
+
+        def open(self, task: TaskDefinition) -> EnvironmentSession:
+            self.calls.append(task)
+            return super().open(task)
+
+    environment_provider = RecordingLocalTaskEnvironmentProvider()
+    runner = PromptExperimentRunner(
+        dependencies.model_client,
+        environment_provider,
+        dependencies.user_simulator,
+        dependencies.evaluator,
+    )
+
+    result = runner.run(
+        bundle=dependencies.bundle,
+        task=dependencies.task,
+        config=dependencies.config,
+    )
+
+    assert isinstance(result, ExperimentResult)
+    assert environment_provider.calls == [dependencies.task]
+    assert len(dependencies.model_client.requests) == 1
+    assert len(dependencies.evaluator.calls) == 1
 
 
 @pytest.mark.parametrize("variant", list(ExperimentVariant))
