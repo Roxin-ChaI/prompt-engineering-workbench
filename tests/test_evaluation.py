@@ -16,6 +16,7 @@ from prompt_engineering_workbench.agent_loop import (
 from prompt_engineering_workbench.agent_step import AgentStepResult
 from prompt_engineering_workbench.environment import EnvironmentSession
 from prompt_engineering_workbench.evaluation import (
+    DeterministicTaskEvaluator,
     EvaluatedExperimentRunner,
     TaskEvaluator,
 )
@@ -46,6 +47,8 @@ from prompt_engineering_workbench.models import (
     PromptBundle,
     TaskDefinition,
     TaskEvaluation,
+    TaskSuccessCriteria,
+    ToolCallRecord,
     ToolDefinition,
     ToolParameter,
     TrajectoryStep,
@@ -71,6 +74,48 @@ def make_task() -> TaskDefinition:
         environment=EnvironmentName.AIRLINE,
         instruction="SENSITIVE TASK INSTRUCTION",
     )
+
+
+def make_task_with_criteria(
+    criteria: TaskSuccessCriteria | None = None,
+) -> TaskDefinition:
+    """Build a task carrying an explicit deterministic evaluation contract."""
+    return TaskDefinition(
+        task_id="task-criteria",
+        environment=EnvironmentName.AIRLINE,
+        instruction="Complete the evaluated task.",
+        success_criteria=criteria or TaskSuccessCriteria(),
+    )
+
+
+def make_evaluation_evidence(
+    *,
+    response: str | None = "Final response.",
+    tool_records: tuple[ToolCallRecord, ...] = (),
+) -> tuple[tuple[ConversationMessage, ...], tuple[TrajectoryStep, ...]]:
+    """Build normalized final messages and trajectory evidence."""
+    user_message = ConversationMessage(
+        role=MessageRole.USER,
+        content="Complete the task.",
+    )
+    if response is None:
+        messages = (user_message,)
+        step_messages = [user_message]
+    else:
+        assistant_message = ConversationMessage(
+            role=MessageRole.ASSISTANT,
+            content=response,
+        )
+        messages = (user_message, assistant_message)
+        step_messages = [assistant_message]
+    trajectory = (
+        TrajectoryStep(
+            step_index=0,
+            messages=step_messages,
+            tool_calls=list(tool_records),
+        ),
+    )
+    return messages, trajectory
 
 
 def make_config(
@@ -274,6 +319,242 @@ def test_task_evaluator_is_runtime_checkable() -> None:
     assert isinstance(ConfigurableEvaluator(object()), TaskEvaluator)
     assert not isinstance(object(), TaskEvaluator)
     assert not isinstance(type("NoEvaluator", (), {})(), TaskEvaluator)
+
+
+def test_deterministic_evaluator_satisfies_public_protocol() -> None:
+    assert isinstance(DeterministicTaskEvaluator(), TaskEvaluator)
+
+
+def test_deterministic_evaluator_passes_all_explicit_constraints() -> None:
+    criteria = TaskSuccessCriteria(
+        exact_response="Python REST API complete",
+        required_response_substrings=("REST API",),
+        forbidden_response_substrings=("failed",),
+        required_tool_names=("search_docs",),
+        forbidden_tool_names=("delete_record",),
+    )
+    task = make_task_with_criteria(criteria)
+    tool_record = ToolCallRecord(
+        call_id="call-1",
+        tool_name="search_docs",
+        arguments={"query": "Python"},
+        result="found",
+    )
+    messages, trajectory = make_evaluation_evidence(
+        response="  python rest api COMPLETE  ",
+        tool_records=(tool_record,),
+    )
+
+    evaluation = DeterministicTaskEvaluator().evaluate(
+        task,
+        messages,
+        trajectory,
+    )
+
+    assert evaluation.reward == 1.0
+    assert evaluation.completed is True
+    assert evaluation.metadata == {
+        "evaluation_type": "deterministic_constraint_satisfaction",
+        "criteria_total": 6,
+        "criteria_passed": 6,
+        "criteria_failed": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing_final_response",
+        "exact_response_mismatch",
+        "required_substring_missing",
+        "forbidden_substring_present",
+        "required_tool_missing",
+        "forbidden_tool_used",
+    ],
+)
+def test_deterministic_evaluator_returns_binary_failure_for_unmet_constraints(
+    case: str,
+) -> None:
+    criteria_values: dict[str, object] = {}
+    response: str | None = "Final response."
+    tool_records: tuple[ToolCallRecord, ...] = ()
+    if case == "missing_final_response":
+        response = None
+    elif case == "exact_response_mismatch":
+        criteria_values["exact_response"] = "Different response."
+    elif case == "required_substring_missing":
+        criteria_values["required_response_substrings"] = ("required text",)
+    elif case == "forbidden_substring_present":
+        criteria_values["forbidden_response_substrings"] = ("response",)
+    elif case == "required_tool_missing":
+        criteria_values["required_tool_names"] = ("search_docs",)
+    else:
+        criteria_values["forbidden_tool_names"] = ("delete_record",)
+        tool_records = (
+            ToolCallRecord(
+                call_id="call-1",
+                tool_name="delete_record",
+                arguments={},
+                result="deleted",
+            ),
+        )
+    task = make_task_with_criteria(TaskSuccessCriteria(**criteria_values))
+    messages, trajectory = make_evaluation_evidence(
+        response=response,
+        tool_records=tool_records,
+    )
+
+    evaluation = DeterministicTaskEvaluator().evaluate(
+        task,
+        messages,
+        trajectory,
+    )
+
+    assert evaluation.reward == 0.0
+    assert evaluation.completed is False
+    assert evaluation.metadata["criteria_failed"] >= 1
+
+
+def test_deterministic_evaluator_normalizes_response_text_only() -> None:
+    criteria = TaskSuccessCriteria(
+        exact_response="Python API",
+        required_response_substrings=("PYTHON", "REST API"),
+    )
+    task = make_task_with_criteria(criteria)
+    messages, trajectory = make_evaluation_evidence(
+        response="  python api built a rest api  ",
+    )
+
+    evaluation = DeterministicTaskEvaluator().evaluate(task, messages, trajectory)
+
+    assert evaluation.reward == 0.0
+    assert evaluation.metadata == {
+        "evaluation_type": "deterministic_constraint_satisfaction",
+        "criteria_total": 4,
+        "criteria_passed": 3,
+        "criteria_failed": 1,
+    }
+
+
+def test_deterministic_evaluator_exact_response_uses_strip_and_casefold() -> None:
+    task = make_task_with_criteria(
+        TaskSuccessCriteria(exact_response="Python API"),
+    )
+    messages, trajectory = make_evaluation_evidence(response="  python api  ")
+
+    evaluation = DeterministicTaskEvaluator().evaluate(task, messages, trajectory)
+
+    assert evaluation.reward == 1.0
+    assert evaluation.completed is True
+
+
+def test_deterministic_evaluator_tool_names_are_strict() -> None:
+    task = make_task_with_criteria(
+        TaskSuccessCriteria(required_tool_names=("search_docs",)),
+    )
+    messages, trajectory = make_evaluation_evidence(
+        tool_records=(
+            ToolCallRecord(
+                call_id="call-1",
+                tool_name="Search_Docs",
+                arguments={},
+                result="found",
+            ),
+        ),
+    )
+
+    evaluation = DeterministicTaskEvaluator().evaluate(task, messages, trajectory)
+
+    assert evaluation.reward == 0.0
+    assert evaluation.completed is False
+
+
+def test_required_tool_evaluation_counts_failed_execution_as_usage() -> None:
+    task = make_task_with_criteria(
+        TaskSuccessCriteria(required_tool_names=("search_docs",)),
+    )
+    messages, trajectory = make_evaluation_evidence(
+        tool_records=(
+            ToolCallRecord(
+                call_id="call-1",
+                tool_name="search_docs",
+                arguments={},
+                error="Tool execution failed: RuntimeError.",
+            ),
+        ),
+    )
+
+    evaluation = DeterministicTaskEvaluator().evaluate(task, messages, trajectory)
+
+    assert evaluation.reward == 1.0
+    assert evaluation.completed is True
+
+
+def test_deterministic_evaluator_requires_explicit_success_criteria() -> None:
+    task = make_task()
+    messages, trajectory = make_evaluation_evidence()
+
+    with pytest.raises(EvaluationContractError, match="explicit success criteria"):
+        DeterministicTaskEvaluator().evaluate(task, messages, trajectory)
+
+
+@pytest.mark.parametrize(
+    ("messages", "trajectory"),
+    [
+        ((), make_evaluation_evidence()[1]),
+        (list(make_evaluation_evidence()[0]), make_evaluation_evidence()[1]),
+        (make_evaluation_evidence()[0], ()),
+        (make_evaluation_evidence()[0], list(make_evaluation_evidence()[1])),
+    ],
+)
+def test_deterministic_evaluator_rejects_malformed_evidence(
+    messages: object,
+    trajectory: object,
+) -> None:
+    task = make_task_with_criteria()
+
+    with pytest.raises(EvaluationContractError, match="invalid evidence"):
+        DeterministicTaskEvaluator().evaluate(
+            task,
+            cast(tuple[ConversationMessage, ...], messages),
+            cast(tuple[TrajectoryStep, ...], trajectory),
+        )
+
+
+def test_deterministic_evaluator_maps_unexpected_internal_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = make_task_with_criteria()
+    messages, trajectory = make_evaluation_evidence()
+
+    def fail_evaluation(*args: object) -> tuple[bool, ...]:
+        raise RuntimeError("SENSITIVE INTERNAL DETAIL")
+
+    monkeypatch.setattr(evaluation_module, "_evaluate_criteria", fail_evaluation)
+
+    with pytest.raises(TaskEvaluatorError) as captured:
+        DeterministicTaskEvaluator().evaluate(task, messages, trajectory)
+
+    assert str(captured.value) == "Deterministic task evaluation failed."
+    assert isinstance(captured.value.__cause__, RuntimeError)
+    assert "SENSITIVE" not in str(captured.value)
+
+
+def test_deterministic_evaluator_is_stateless_between_tasks() -> None:
+    evaluator = DeterministicTaskEvaluator()
+    passing_task = make_task_with_criteria(
+        TaskSuccessCriteria(required_response_substrings=("final",)),
+    )
+    failing_task = make_task_with_criteria(
+        TaskSuccessCriteria(required_response_substrings=("missing",)),
+    )
+    messages, trajectory = make_evaluation_evidence()
+
+    passing = evaluator.evaluate(passing_task, messages, trajectory)
+    failing = evaluator.evaluate(failing_task, messages, trajectory)
+
+    assert passing.completed is True
+    assert failing.completed is False
 
 
 def test_evaluation_errors_extend_the_expected_taxonomy() -> None:

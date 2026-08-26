@@ -6,6 +6,7 @@ import pytest
 from prompt_engineering_workbench import (
     ConfigurationError,
     ConversationMessage,
+    DeterministicTaskEvaluator,
     EnvironmentName,
     EnvironmentSession,
     ExperimentConfig,
@@ -18,6 +19,7 @@ from prompt_engineering_workbench import (
     ModelClientError,
     ModelResponse,
     ModelTimeoutError,
+    ModelToolCall,
     PromptBundle,
     PromptExperimentRunner,
     PromptExperimentRunnerClosedError,
@@ -25,6 +27,9 @@ from prompt_engineering_workbench import (
     TaskEvaluation,
     TaskEvaluatorError,
     TaskInstructionUserSimulator,
+    TaskSuccessCriteria,
+    ToolDefinition,
+    ToolParameter,
 )
 from prompt_engineering_workbench.tool_executor import LocalToolExecutor
 from tests.fakes.fake_environment import FakeEnvironmentProvider
@@ -210,6 +215,101 @@ def test_runner_integrates_production_single_turn_user_simulation() -> None:
         "step_count": 1,
     }
     assert len(dependencies.evaluator.calls) == 1
+
+
+@pytest.mark.parametrize("variant", list(ExperimentVariant))
+def test_runner_integrates_all_production_components_for_every_variant(
+    variant: ExperimentVariant,
+) -> None:
+    task = TaskDefinition(
+        task_id="task-1",
+        environment=EnvironmentName.AIRLINE,
+        instruction="Find the Python REST API documentation.",
+        success_criteria=TaskSuccessCriteria(
+            required_response_substrings=("Python REST API",),
+            forbidden_response_substrings=("not found",),
+            required_tool_names=("lookup",),
+            forbidden_tool_names=("delete",),
+        ),
+    )
+    bundle = PromptBundle(
+        system_prompt="Be precise.",
+        wiki_rules=("Use the lookup tool before answering.",),
+        tools=(
+            ToolDefinition(
+                name="lookup",
+                description="Look up documentation.",
+                parameters=[
+                    ToolParameter(
+                        name="query",
+                        type="string",
+                        required=True,
+                    )
+                ],
+            ),
+        ),
+    )
+    model_client = FakeModelClient(
+        [
+            ModelResponse(
+                response_id="response-tool",
+                model="deepseek-v4-flash",
+                message=ConversationMessage(
+                    role=MessageRole.ASSISTANT,
+                    tool_calls=[
+                        ModelToolCall(
+                            call_id="call-1",
+                            tool_name="lookup",
+                            arguments_json='{"query":"Python REST API"}',
+                        )
+                    ],
+                ),
+                finish_reason="tool_calls",
+            ),
+            ModelResponse(
+                response_id="response-final",
+                model="deepseek-v4-flash",
+                message=ConversationMessage(
+                    role=MessageRole.ASSISTANT,
+                    content="Python REST API documentation found.",
+                ),
+                finish_reason="stop",
+            ),
+        ]
+    )
+    provider = LocalTaskEnvironmentProvider(
+        bundle.tools,
+        {"lookup": lambda arguments: {"query": arguments["query"], "found": True}},
+    )
+    runner = PromptExperimentRunner(
+        model_client,
+        provider,
+        TaskInstructionUserSimulator(),
+        DeterministicTaskEvaluator(),
+    )
+
+    result = runner.run(
+        bundle=bundle,
+        task=task,
+        config=make_config(variant=variant),
+    )
+
+    assert result.variant is variant
+    assert result.reward == 1.0
+    assert result.completed is True
+    assert len(model_client.requests) == 2
+    assert result.metadata["interaction"] == {
+        "completed": True,
+        "termination_reason": "user_done",
+        "agent_run_count": 1,
+        "step_count": 2,
+    }
+    assert result.metadata["evaluation"] == {
+        "evaluation_type": "deterministic_constraint_satisfaction",
+        "criteria_total": 5,
+        "criteria_passed": 5,
+        "criteria_failed": 0,
+    }
 
 
 @pytest.mark.parametrize("variant", list(ExperimentVariant))

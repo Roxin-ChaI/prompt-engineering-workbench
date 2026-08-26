@@ -5,7 +5,10 @@ from prompt_engineering_workbench.environment import (
     EnvironmentSession,
     LocalTaskEnvironmentProvider,
 )
-from prompt_engineering_workbench.evaluation import TaskEvaluator
+from prompt_engineering_workbench.evaluation import (
+    DeterministicTaskEvaluator,
+    TaskEvaluator,
+)
 from prompt_engineering_workbench.exceptions import (
     AgentLoopError,
     AgentStepError,
@@ -65,6 +68,7 @@ __all__ = [
     "AgentStepError",
     "ConfigurationError",
     "ConversationMessage",
+    "DeterministicTaskEvaluator",
     "EnvironmentName",
     "EnvironmentProvider",
     "EnvironmentSession",
