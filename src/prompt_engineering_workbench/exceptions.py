@@ -57,6 +57,10 @@ class ExperimentOrchestrationError(PromptEngineeringWorkbenchError):
     """Raised when single-task experiment boundaries are inconsistent."""
 
 
+class PromptExperimentRunnerClosedError(PromptEngineeringWorkbenchError):
+    """Raised when a closed public prompt experiment runner is used."""
+
+
 class TaskEvaluatorError(PromptEngineeringWorkbenchError):
     """Base exception for task evaluation failures."""
 
