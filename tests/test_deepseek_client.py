@@ -60,8 +60,21 @@ class RecordingCompletions:
 class RecordingSDKClient:
     """Minimal injected SDK shape used by the adapter."""
 
-    def __init__(self, completions: RecordingCompletions) -> None:
+    def __init__(
+        self,
+        completions: RecordingCompletions,
+        *,
+        close_error: Exception | None = None,
+    ) -> None:
         self.chat = SimpleNamespace(completions=completions)
+        self.close_error = close_error
+        self.close_calls = 0
+
+    def close(self) -> None:
+        """Record an SDK close or raise its configured failure."""
+        self.close_calls += 1
+        if self.close_error is not None:
+            raise self.close_error
 
 
 def make_request(**overrides: object) -> ModelRequest:
@@ -214,6 +227,60 @@ def test_default_request_mapping() -> None:
     assert "max_tokens" not in payload
     assert "tools" not in payload
     assert "tool_choice" not in payload
+
+
+def test_deepseek_client_close_is_idempotent() -> None:
+    api_key = "test-deepseek-key"
+    completions = RecordingCompletions(make_sdk_response())
+    sdk_client = RecordingSDKClient(completions)
+    client = DeepSeekModelClient(
+        Settings(api_key=api_key),
+        sdk_client=sdk_client,
+    )
+
+    client.close()
+    client.close()
+
+    assert sdk_client.close_calls == 1
+    assert api_key not in repr(client)
+
+
+def test_deepseek_client_rejects_completion_after_close() -> None:
+    completions = RecordingCompletions(make_sdk_response())
+    sdk_client = RecordingSDKClient(completions)
+    client = DeepSeekModelClient(
+        Settings(api_key="test-deepseek-key"),
+        sdk_client=sdk_client,
+    )
+    client.close()
+
+    with pytest.raises(ModelClientError, match="Model client is closed"):
+        client.complete(make_request())
+
+    assert sdk_client.close_calls == 1
+    assert completions.calls == []
+
+
+def test_deepseek_client_maps_close_failure_and_stays_closed() -> None:
+    close_error = RuntimeError("SENSITIVE SDK CLOSE DETAIL")
+    completions = RecordingCompletions(make_sdk_response())
+    sdk_client = RecordingSDKClient(completions, close_error=close_error)
+    client = DeepSeekModelClient(
+        Settings(api_key="test-deepseek-key"),
+        sdk_client=sdk_client,
+    )
+
+    with pytest.raises(ModelClientError) as captured:
+        client.close()
+
+    assert str(captured.value) == "Model client close failed."
+    assert captured.value.__cause__ is close_error
+    assert "SENSITIVE" not in str(captured.value)
+    client.close()
+    assert sdk_client.close_calls == 1
+    with pytest.raises(ModelClientError, match="Model client is closed"):
+        client.complete(make_request())
+    assert completions.calls == []
 
 
 def test_disabled_thinking_mapping() -> None:

@@ -377,6 +377,113 @@ def test_runner_does_not_close_external_model_client() -> None:
     assert model_client.close_calls == 0
 
 
+def test_runner_closes_owned_model_client_exactly_once() -> None:
+    class ClosableFakeModelClient(FakeModelClient):
+        def __init__(self) -> None:
+            super().__init__([make_model_response()])
+            self.close_calls = 0
+
+        def close(self) -> None:
+            self.close_calls += 1
+
+    dependencies = RunnerDependencies()
+    model_client = ClosableFakeModelClient()
+    runner = PromptExperimentRunner(
+        model_client,
+        dependencies.environment_provider,
+        dependencies.user_simulator,
+        dependencies.evaluator,
+        owns_model_client=True,
+    )
+
+    runner.close()
+    runner.close()
+
+    assert model_client.close_calls == 1
+    with pytest.raises(PromptExperimentRunnerClosedError):
+        runner.run(
+            bundle=dependencies.bundle,
+            task=dependencies.task,
+            config=dependencies.config,
+        )
+    assert dependencies.environment_provider.calls == []
+    assert model_client.requests == []
+    assert dependencies.evaluator.calls == []
+
+
+def test_runner_rejects_owned_model_client_without_close() -> None:
+    dependencies = RunnerDependencies()
+
+    with pytest.raises(ConfigurationError, match="must provide close"):
+        PromptExperimentRunner(
+            dependencies.model_client,
+            dependencies.environment_provider,
+            dependencies.user_simulator,
+            dependencies.evaluator,
+            owns_model_client=True,
+        )
+
+
+def test_runner_maps_owned_model_close_failure_and_stays_closed() -> None:
+    close_error = RuntimeError("SENSITIVE OWNED CLOSE DETAIL")
+
+    class FailingClosableModelClient(FakeModelClient):
+        def __init__(self) -> None:
+            super().__init__([make_model_response()])
+            self.close_calls = 0
+
+        def close(self) -> None:
+            self.close_calls += 1
+            raise close_error
+
+    dependencies = RunnerDependencies()
+    model_client = FailingClosableModelClient()
+    runner = PromptExperimentRunner(
+        model_client,
+        dependencies.environment_provider,
+        dependencies.user_simulator,
+        dependencies.evaluator,
+        owns_model_client=True,
+    )
+
+    with pytest.raises(ModelClientError) as captured:
+        runner.close()
+
+    assert str(captured.value) == "Prompt experiment model client close failed."
+    assert captured.value.__cause__ is close_error
+    assert "SENSITIVE" not in str(captured.value)
+    runner.close()
+    assert model_client.close_calls == 1
+    with pytest.raises(PromptExperimentRunnerClosedError):
+        runner.run(
+            bundle=dependencies.bundle,
+            task=dependencies.task,
+            config=dependencies.config,
+        )
+
+
+def test_runner_preserves_owned_model_client_close_error() -> None:
+    close_error = ModelClientError("Stable model close error.")
+
+    class FailingClosableModelClient(FakeModelClient):
+        def close(self) -> None:
+            raise close_error
+
+    dependencies = RunnerDependencies()
+    runner = PromptExperimentRunner(
+        FailingClosableModelClient([make_model_response()]),
+        dependencies.environment_provider,
+        dependencies.user_simulator,
+        dependencies.evaluator,
+        owns_model_client=True,
+    )
+
+    with pytest.raises(ModelClientError) as captured:
+        runner.close()
+
+    assert captured.value is close_error
+
+
 @pytest.mark.parametrize(
     "dependency_index",
     range(4),

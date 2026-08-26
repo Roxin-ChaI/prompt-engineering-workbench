@@ -1,5 +1,7 @@
 """Stable in-memory runner for one prompt experiment."""
 
+from typing import Protocol, cast, runtime_checkable
+
 from prompt_engineering_workbench.environment import EnvironmentProvider
 from prompt_engineering_workbench.evaluation import (
     EvaluatedExperimentRunner,
@@ -40,6 +42,15 @@ _MODEL_ERROR = "Prompt experiment model execution failed."
 _EVALUATION_ERROR = "Prompt experiment evaluation failed."
 _EXECUTION_ERROR = "Prompt experiment execution failed."
 _CLOSED_ERROR = "Prompt experiment runner is closed."
+_OWNED_MODEL_CLIENT_ERROR = "Owned model client must provide close()."
+_MODEL_CLOSE_ERROR = "Prompt experiment model client close failed."
+
+
+@runtime_checkable
+class _Closable(Protocol):
+    def close(self) -> None:
+        """Close one owned resource."""
+        ...
 
 
 class PromptExperimentRunner:
@@ -51,6 +62,8 @@ class PromptExperimentRunner:
         environment_provider: EnvironmentProvider,
         user_simulator: UserSimulator,
         evaluator: TaskEvaluator,
+        *,
+        owns_model_client: bool = False,
     ) -> None:
         if not (
             isinstance(model_client, ModelClient)
@@ -59,6 +72,10 @@ class PromptExperimentRunner:
             and isinstance(evaluator, TaskEvaluator)
         ):
             raise ConfigurationError(_DEPENDENCY_ERROR)
+        if type(owns_model_client) is not bool:
+            raise ConfigurationError(_DEPENDENCY_ERROR)
+        if owns_model_client and not isinstance(model_client, _Closable):
+            raise ConfigurationError(_OWNED_MODEL_CLIENT_ERROR)
 
         experiment_runner = SingleTaskExperimentRunner(
             model_client=_BoundedModelClient(model_client),
@@ -70,6 +87,9 @@ class PromptExperimentRunner:
             _BoundedTaskEvaluator(evaluator),
         )
         self._closed = False
+        self._owned_model_client = (
+            cast(_Closable, model_client) if owns_model_client else None
+        )
 
     def run(
         self,
@@ -91,8 +111,20 @@ class PromptExperimentRunner:
             raise ExperimentOrchestrationError(_EXECUTION_ERROR) from error
 
     def close(self) -> None:
-        """Close this runner without closing externally owned dependencies."""
+        """Close this runner and any explicitly owned model client exactly once."""
+        if self._closed:
+            return
         self._closed = True
+        owned_model_client = self._owned_model_client
+        self._owned_model_client = None
+        if owned_model_client is None:
+            return
+        try:
+            owned_model_client.close()
+        except ModelClientError:
+            raise
+        except Exception as error:
+            raise ModelClientError(_MODEL_CLOSE_ERROR) from error
 
 
 class _BoundedModelClient:

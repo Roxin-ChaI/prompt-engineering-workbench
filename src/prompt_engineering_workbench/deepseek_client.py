@@ -45,6 +45,10 @@ class _ChatAPI(Protocol):
 class _SDKClient(Protocol):
     chat: _ChatAPI
 
+    def close(self) -> None:
+        """Close the underlying synchronous HTTP client."""
+        ...
+
 
 class DeepSeekModelClient:
     """Synchronous DeepSeek adapter over the OpenAI-compatible SDK."""
@@ -67,6 +71,7 @@ class DeepSeekModelClient:
                 ),
             )
         self._client = sdk_client
+        self._closed = False
 
     def __repr__(self) -> str:
         """Return a representation that never includes credentials."""
@@ -74,6 +79,8 @@ class DeepSeekModelClient:
 
     def complete(self, request: ModelRequest) -> ModelResponse:
         """Complete one request and translate SDK data into project contracts."""
+        if self._closed:
+            raise ModelClientError("Model client is closed.")
         payload: dict[str, object] = {
             "model": self._settings.model,
             "messages": [_serialize_message(message) for message in request.messages],
@@ -103,6 +110,16 @@ class DeepSeekModelClient:
             raise ModelClientError("Model request failed.") from exc
 
         return _convert_response(response)
+
+    def close(self) -> None:
+        """Close the owned SDK client exactly once."""
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._client.close()
+        except Exception as error:
+            raise ModelClientError("Model client close failed.") from error
 
 
 def _serialize_message(message: ConversationMessage) -> dict[str, object]:
