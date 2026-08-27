@@ -28,6 +28,10 @@ from prompt_engineering_workbench.exceptions import (
     ToolExecutorError,
     ToolRegistrationError,
 )
+from prompt_engineering_workbench.factory import (
+    PromptExperimentRunnerConfig,
+    create_prompt_experiment_runner,
+)
 from prompt_engineering_workbench.model_client import ModelClient
 from prompt_engineering_workbench.models import (
     AblationSettings,
@@ -54,7 +58,7 @@ from prompt_engineering_workbench.models import (
     TrajectoryStep,
 )
 from prompt_engineering_workbench.runner import PromptExperimentRunner
-from prompt_engineering_workbench.tool_executor import ToolExecutor
+from prompt_engineering_workbench.tool_executor import ToolExecutor, ToolHandler
 from prompt_engineering_workbench.user_simulator import (
     TaskInstructionUserSimulator,
     UserSimulator,
@@ -62,7 +66,7 @@ from prompt_engineering_workbench.user_simulator import (
 
 __version__ = "0.1.0"
 
-__all__ = [
+__all__ = [  # noqa: RUF022 - package metadata remains the final public symbol.
     "AblationSettings",
     "AgentLoopError",
     "AgentStepError",
@@ -94,6 +98,7 @@ __all__ = [
     "PromptEngineeringWorkbenchError",
     "PromptExperimentRunner",
     "PromptExperimentRunnerClosedError",
+    "PromptExperimentRunnerConfig",
     "ReasoningEffort",
     "TaskDefinition",
     "TaskEvaluation",
@@ -108,9 +113,11 @@ __all__ = [
     "ToolDefinition",
     "ToolExecutor",
     "ToolExecutorError",
+    "ToolHandler",
     "ToolParameter",
     "ToolRegistrationError",
     "TrajectoryStep",
     "UserSimulator",
+    "create_prompt_experiment_runner",
     "__version__",
 ]

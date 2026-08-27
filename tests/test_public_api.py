@@ -32,6 +32,7 @@ from prompt_engineering_workbench import (
     PromptBundle,
     PromptEngineeringWorkbenchError,
     PromptExperimentRunnerClosedError,
+    PromptExperimentRunnerConfig,
     ReasoningEffort,
     TaskDefinition,
     TaskEvaluation,
@@ -44,9 +45,11 @@ from prompt_engineering_workbench import (
     ToolChoice,
     ToolDefinition,
     ToolExecutorError,
+    ToolHandler,
     ToolParameter,
     ToolRegistrationError,
     TrajectoryStep,
+    create_prompt_experiment_runner,
 )
 
 
@@ -79,6 +82,7 @@ def test_root_exports_complete_public_contract() -> None:
         ModelToolCall,
         PromptBundle,
         PromptEngineeringWorkbenchError,
+        PromptExperimentRunnerConfig,
         PromptExperimentRunnerClosedError,
         ReasoningEffort,
         TaskDefinition,
@@ -92,9 +96,11 @@ def test_root_exports_complete_public_contract() -> None:
         ToolChoice,
         ToolDefinition,
         ToolExecutorError,
+        ToolHandler,
         ToolParameter,
         ToolRegistrationError,
         TrajectoryStep,
+        create_prompt_experiment_runner,
     )
 
     assert all(
