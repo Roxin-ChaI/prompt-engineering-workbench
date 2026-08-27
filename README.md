@@ -4,9 +4,9 @@ English | [简体中文](README.zh-CN.md)
 
 ## Project status
 
-Current version: **0.1.0**
+Current version: **0.2.0**
 
-Prompt Engineering Workbench is an initial public version focused on small,
+Prompt Engineering Workbench provides a stable public Python runner for small,
 auditable, and reproducible prompt engineering ablation experiments.
 
 ## Overview
@@ -24,6 +24,8 @@ general-purpose multi-agent platform or a production SaaS.
 - structured Tool Calling through a synchronous local `ToolExecutor`;
 - single-step and bounded multi-step Agent execution;
 - injected environment, user simulation, and task evaluation protocols;
+- a public in-memory runner and explicit DeepSeek production factory;
+- deterministic task success criteria and binary production evaluation;
 - single-task orchestration and synchronous, ordered batch execution;
 - deterministic JSON result and trajectory persistence;
 - result loading, aggregate analysis, and Markdown report generation;
@@ -44,9 +46,9 @@ The supported public command-line surface is intentionally small:
 - `python -m prompt_engineering_workbench.deepseek_e2e` is a separately gated
   live verification command.
 
-Experiment execution, environments, evaluators, and batch orchestration are
-currently programmatic APIs. The package root exports only `__version__`; import
-classes and functions from their defining modules.
+The package root exposes the supported public experiment contracts, runner,
+production composition, provider-neutral protocols, and categorized errors.
+Consumers do not need to import private implementation modules.
 
 ## Requirements
 
@@ -103,40 +105,83 @@ tests, documentation, logs, or committed files.
 
 Transformations return new `PromptBundle` values and do not mutate the input.
 
-## Programmatic experiment flow
+## Public Python API
 
-The following is a composition outline, not a standalone runnable example;
-applications supply concrete tasks, messages, environment providers, user
-simulators, evaluators, and local tool handlers.
+The stable public contracts include `ExperimentConfig`, `ExperimentResult`,
+`TaskEvaluation`, `TaskSuccessCriteria`, the provider-neutral `ModelClient`, and
+categorized configuration, model, execution, evaluation, tool, and lifecycle
+errors. `PromptExperimentRunner` is the in-memory execution boundary.
+
+Production composition is explicit:
+
+- `PromptExperimentRunnerConfig` validates the DeepSeek API key, model, and
+  timeout without reading hidden environment state;
+- `create_prompt_experiment_runner()` assembles `DeepSeekModelClient`,
+  `LocalTaskEnvironmentProvider`, `TaskInstructionUserSimulator`, and
+  `DeterministicTaskEvaluator`;
+- tools and local handlers are supplied explicitly when a task needs them;
+- `runner.run()` returns an `ExperimentResult` and does not write report files.
 
 ```python
-from prompt_engineering_workbench.agent_loop import AgentLoopRunner
-from prompt_engineering_workbench.agent_step import AgentStepRunner
-from prompt_engineering_workbench.evaluation import EvaluatedExperimentRunner
-from prompt_engineering_workbench.experiment_runner import SingleTaskExperimentRunner
-
-# model_client satisfies ModelClient; tool_executor satisfies ToolExecutor.
-step_runner = AgentStepRunner(model_client, tool_executor)
-loop_runner = AgentLoopRunner(step_runner)
-loop_result = loop_runner.run(model_request, max_steps=experiment_config.max_steps)
-
-single_task_runner = SingleTaskExperimentRunner(
-    model_client,
-    environment_provider,
-    user_simulator,
+from prompt_engineering_workbench import (
+    EnvironmentName,
+    ExperimentConfig,
+    ExperimentVariant,
+    PromptBundle,
+    PromptExperimentRunnerConfig,
+    TaskDefinition,
+    TaskSuccessCriteria,
+    create_prompt_experiment_runner,
 )
-evaluated_runner = EvaluatedExperimentRunner(single_task_runner, task_evaluator)
-experiment_result = evaluated_runner.run(
-    experiment_config,
-    task_definition,
-    prompt_bundle,
+
+runner = create_prompt_experiment_runner(
+    PromptExperimentRunnerConfig(deepseek_api_key=deepseek_api_key)
 )
+try:
+    result = runner.run(
+        bundle=PromptBundle(
+            system_prompt="Answer concisely.",
+            wiki_rules=("Follow the task instruction.",),
+            tools=(),
+        ),
+        task=TaskDefinition(
+            task_id="task-1",
+            environment=EnvironmentName.AIRLINE,
+            instruction="Include the phrase TASK_COMPLETE in the final response.",
+            success_criteria=TaskSuccessCriteria(
+                required_response_substrings=("TASK_COMPLETE",),
+            ),
+        ),
+        config=ExperimentConfig(
+            experiment_id="experiment-1",
+            variant=ExperimentVariant.BASELINE,
+            environment=EnvironmentName.AIRLINE,
+            task_ids=["task-1"],
+            max_steps=1,
+            concurrency=1,
+        ),
+    )
+finally:
+    runner.close()
 ```
 
-`EnvironmentSession`, `UserSimulator`, and `TaskEvaluator` are injected
-boundaries. `AgentStepRunner` executes tool calls through the supplied
-`ToolExecutor`; `AgentLoopRunner` stops on a final response or the configured
-step limit.
+`TaskSuccessCriteria` supports requiring a final response, an exact response,
+required or forbidden response substrings, and required or forbidden tool
+names. `DeterministicTaskEvaluator` performs literal constraint checking: all
+criteria passing yields `reward=1.0` and `completed=True`; any failure yields
+`reward=0.0` and `completed=False`. It provides no partial credit, semantic
+quality judgment, factuality judgment, or LLM-as-a-Judge behavior, and fails
+closed when criteria are absent.
+
+`TaskInstructionUserSimulator` is deterministic and single-turn: it uses the
+task instruction as the user message and stops after the assistant's final
+response without another model call. `LocalTaskEnvironmentProvider` creates an
+isolated session from explicit tools and handlers, uses `LocalToolExecutor`, and
+adds no hidden network access.
+
+A factory-created runner owns its `DeepSeekModelClient`. Closing the runner is
+idempotent, closes the owned client exactly once, and prevents further runs.
+Direct dependency injection retains external ownership by default.
 
 ## Result persistence and analysis
 
@@ -189,6 +234,15 @@ deterministic local multiplication tool, preserves and verifies
 performs at most two Chat Completions requests, has no automatic retry, and does
 not save model text or reasoning. Default tests and CI never run this command.
 
+## v0.2.0 Real Public Runner E2E
+
+The production root API was manually verified with `deepseek-v4-flash`: one
+expected model call produced one validated `ExperimentResult`, one variant and
+one deterministic evaluation, `reward=1.0`, `completed=True`, and satisfied task
+criteria. The runner created no files and closed successfully. The recorded
+summary contains no API key, prompt, task text, model response, or raw provider
+payload.
+
 ## Offline testing
 
 With the development environment activated:
@@ -199,8 +253,9 @@ python -m ruff check .
 python -m ruff format --check .
 ```
 
-The test suite uses injected fakes and stubs for provider boundaries and does
-not require an API key or a network connection.
+The 867-test suite uses injected fakes and stubs for provider boundaries and
+does not require an API key or a network connection. Pytest, Ruff lint, Ruff
+format checking, and `pip check` pass for the v0.2.0 release baseline.
 
 ## Continuous integration
 
@@ -226,6 +281,11 @@ real model, and does not publish build artifacts.
 - Experiment execution is available through programmatic composition.
 - Batch execution is synchronous and sequential (`concurrency=1`).
 - DeepSeek is the only implemented provider adapter.
+- `TaskInstructionUserSimulator` is deterministic and single-turn, not a
+  general-purpose multi-turn user simulator.
+- Production evaluation checks explicit task constraints only; it has no
+  semantic judge or partial credit.
+- Prompt Vault, history, variables, and a template system are outside v0.2.0.
 - `.env` is not loaded automatically.
 - Live E2E is manual and opt-in; CI is completely offline.
 - There is no PyPI publishing workflow.
@@ -233,7 +293,7 @@ real model, and does not publish build artifacts.
 
 ## Versioning and changelog
 
-The package version is `0.1.0`. See [CHANGELOG.md](CHANGELOG.md) for release
+The package version is `0.2.0`. See [CHANGELOG.md](CHANGELOG.md) for release
 capabilities, verification, and known limitations.
 
 ## License
@@ -256,5 +316,6 @@ respective licenses; this acknowledgment does not imply upstream endorsement.
 
 ## Documentation
 
+- [v0.2.0 release notes](docs/release-notes-v0.2.0.md)
 - [Upstream analysis](docs/upstream-analysis.md)
 - [Historical implementation roadmap](docs/implementation-roadmap.md)

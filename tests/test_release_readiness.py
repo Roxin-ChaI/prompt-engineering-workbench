@@ -67,7 +67,7 @@ def test_pyproject_release_metadata() -> None:
     assert project["name"] == "prompt-engineering-workbench"
     assert isinstance(project["version"], str)
     assert project["version"]
-    assert project["version"] == "0.1.0"
+    assert project["version"] == "0.2.0"
     package = importlib.import_module(_PACKAGE_PREFIX)
     assert project["version"] == package.__version__
     assert project["readme"] == "README.md"
@@ -101,7 +101,7 @@ def test_release_readmes_have_stable_public_markers() -> None:
     assert "[简体中文](README.zh-CN.md)" in english
     assert "[English](README.md)" in chinese
     for content in (english, chinese):
-        assert "0.1.0" in content
+        assert "0.2.0" in content
         assert "report" in content
         assert "--confirm-live-api" in content
         assert "Apache License" in content

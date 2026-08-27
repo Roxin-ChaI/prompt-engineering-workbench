@@ -4,10 +4,10 @@
 
 ## 项目状态
 
-当前版本：**0.1.0**
+当前版本：**0.2.0**
 
-Prompt Engineering Workbench 的首个公开版本聚焦于小型、可审计、可复现的
-Prompt Engineering 消融实验。
+Prompt Engineering Workbench 为小型、可审计、可复现的 Prompt Engineering
+消融实验提供稳定的公开 Python Runner。
 
 ## 项目概述
 
@@ -23,6 +23,8 @@ Prompt Engineering 消融实验。
 - 通过同步本地 `ToolExecutor` 完成结构化 Tool Calling；
 - 单步 Agent 和有界多步 Agent；
 - 可注入的任务环境、用户模拟和任务评估协议；
+- 公开的纯内存 Runner 和显式 DeepSeek production factory；
+- 确定性任务成功条件和二元 production evaluation；
 - 单任务编排以及同步、顺序批量执行；
 - 确定性 JSON 结果和轨迹持久化；
 - 结果读取、汇总分析和 Markdown 报告；
@@ -42,8 +44,8 @@ Prompt Engineering 消融实验。
 - `python -m prompt_engineering_workbench.deepseek_e2e` 是独立门禁的真实验证
   命令。
 
-实验执行、环境、评估和批量编排目前通过编程接口完成。包根目录只导出
-`__version__`；类和函数应从其定义模块导入。
+包根目录已公开受支持的实验契约、Runner、production composition、供应商无关
+协议和分类异常。调用方无需导入私有实现模块。
 
 ## 环境要求
 
@@ -98,38 +100,79 @@ set +a
 
 所有变换都会返回新的 `PromptBundle`，不会修改输入对象。
 
-## 编程式实验流程
+## 公开 Python API
 
-下面是组合结构示意，不是可独立运行的完整示例；应用需要自行提供任务、消息、
-环境提供者、`UserSimulator`、`TaskEvaluator` 和本地工具处理函数。
+稳定公开契约包括 `ExperimentConfig`、`ExperimentResult`、`TaskEvaluation`、
+`TaskSuccessCriteria`、供应商无关的 `ModelClient`，以及配置、模型、执行、评估、
+工具和生命周期分类异常。`PromptExperimentRunner` 是纯内存执行边界。
+
+Production composition 保持显式：
+
+- `PromptExperimentRunnerConfig` 验证 DeepSeek API Key、模型和 timeout，不读取
+  隐藏环境状态；
+- `create_prompt_experiment_runner()` 装配 `DeepSeekModelClient`、
+  `LocalTaskEnvironmentProvider`、`TaskInstructionUserSimulator` 和
+  `DeterministicTaskEvaluator`；
+- 任务需要工具时，由调用方显式提供工具定义和本地 handler；
+- `runner.run()` 返回 `ExperimentResult`，不会写出报告文件。
 
 ```python
-from prompt_engineering_workbench.agent_loop import AgentLoopRunner
-from prompt_engineering_workbench.agent_step import AgentStepRunner
-from prompt_engineering_workbench.evaluation import EvaluatedExperimentRunner
-from prompt_engineering_workbench.experiment_runner import SingleTaskExperimentRunner
-
-# model_client 满足 ModelClient；tool_executor 满足 ToolExecutor。
-step_runner = AgentStepRunner(model_client, tool_executor)
-loop_runner = AgentLoopRunner(step_runner)
-loop_result = loop_runner.run(model_request, max_steps=experiment_config.max_steps)
-
-single_task_runner = SingleTaskExperimentRunner(
-    model_client,
-    environment_provider,
-    user_simulator,
+from prompt_engineering_workbench import (
+    EnvironmentName,
+    ExperimentConfig,
+    ExperimentVariant,
+    PromptBundle,
+    PromptExperimentRunnerConfig,
+    TaskDefinition,
+    TaskSuccessCriteria,
+    create_prompt_experiment_runner,
 )
-evaluated_runner = EvaluatedExperimentRunner(single_task_runner, task_evaluator)
-experiment_result = evaluated_runner.run(
-    experiment_config,
-    task_definition,
-    prompt_bundle,
+
+runner = create_prompt_experiment_runner(
+    PromptExperimentRunnerConfig(deepseek_api_key=deepseek_api_key)
 )
+try:
+    result = runner.run(
+        bundle=PromptBundle(
+            system_prompt="Answer concisely.",
+            wiki_rules=("Follow the task instruction.",),
+            tools=(),
+        ),
+        task=TaskDefinition(
+            task_id="task-1",
+            environment=EnvironmentName.AIRLINE,
+            instruction="Include the phrase TASK_COMPLETE in the final response.",
+            success_criteria=TaskSuccessCriteria(
+                required_response_substrings=("TASK_COMPLETE",),
+            ),
+        ),
+        config=ExperimentConfig(
+            experiment_id="experiment-1",
+            variant=ExperimentVariant.BASELINE,
+            environment=EnvironmentName.AIRLINE,
+            task_ids=["task-1"],
+            max_steps=1,
+            concurrency=1,
+        ),
+    )
+finally:
+    runner.close()
 ```
 
-`EnvironmentSession`、`UserSimulator` 和 `TaskEvaluator` 是注入边界。
-`AgentStepRunner` 通过传入的 `ToolExecutor` 执行工具调用；`AgentLoopRunner`
-在得到最终回复或达到步数上限时停止。
+`TaskSuccessCriteria` 支持要求最终回复、精确回复、必须或禁止出现的回复子串，以及
+必须或禁止调用的工具名。`DeterministicTaskEvaluator` 只做字面约束检查：全部满足
+时为 `reward=1.0`、`completed=True`；任一不满足时为 `reward=0.0`、
+`completed=False`。它不提供 partial credit、语义质量判断、事实性判断或
+LLM-as-a-Judge；缺少 success criteria 时会 fail closed。
+
+`TaskInstructionUserSimulator` 是确定性单轮模拟器：使用 Task instruction 作为
+user message，在 assistant 最终回复后结束，不增加模型调用。
+`LocalTaskEnvironmentProvider` 从显式 tools/handlers 创建隔离 session，使用
+`LocalToolExecutor`，不引入隐藏网络访问。
+
+Factory 创建的 Runner 拥有其 `DeepSeekModelClient`。Runner close 幂等、owned
+client 只关闭一次，close 后拒绝继续运行；直接依赖注入默认保持 external
+ownership。
 
 ## 结果持久化与分析
 
@@ -179,6 +222,14 @@ python -m prompt_engineering_workbench.deepseek_e2e \
 它最多执行两次 Chat Completions 请求，不自动重试，也不保存模型正文或
 reasoning。默认测试和 CI 均不会运行此命令。
 
+## v0.2.0 Real Public Runner E2E
+
+生产 root API 已由用户使用 `deepseek-v4-flash` 人工验证：预期的一次模型调用
+返回一个有效 `ExperimentResult`、一个 variant 和一次确定性 evaluation，结果为
+`reward=1.0`、`completed=True` 且 criteria 满足。Runner 未创建文件并成功关闭；
+记录的验证摘要不含 API Key、完整 prompt、task 文本、模型回复或原始供应商
+payload。
+
 ## 离线测试
 
 激活开发环境后执行：
@@ -189,7 +240,9 @@ python -m ruff check .
 python -m ruff format --check .
 ```
 
-测试套件通过注入式 Fake 和 Stub 隔离供应商边界，不需要 API Key 或网络连接。
+867 项测试通过注入式 Fake 和 Stub 隔离供应商边界，不需要 API Key 或网络连接。
+v0.2.0 release baseline 的 pytest、Ruff lint、Ruff format check 和 `pip check`
+均已通过。
 
 ## 持续集成
 
@@ -212,6 +265,9 @@ GitHub Actions 使用 Ubuntu 和 Python 3.12。工作流执行 Ruff lint 和格�
 - 实验执行需要通过编程接口组合。
 - Batch runner 是同步顺序执行（`concurrency=1`）。
 - 当前只实现 `DeepSeekModelClient` 适配器。
+- `TaskInstructionUserSimulator` 是确定性单轮模拟器，不是通用多轮用户模拟器。
+- Production evaluation 只检查显式任务约束，不提供语义 judge 或 partial credit。
+- Prompt Vault、history、variables 和 template system 不属于 v0.2.0。
 - `.env` 不会自动加载。
 - 真实 E2E 必须人工选择执行；CI 完全离线。
 - 当前没有 PyPI 发布流程。
@@ -219,7 +275,7 @@ GitHub Actions 使用 Ubuntu 和 Python 3.12。工作流执行 Ruff lint 和格�
 
 ## 版本与 Changelog
 
-包版本为 `0.1.0`。版本能力、验证结果和已知限制见
+包版本为 `0.2.0`。版本能力、验证结果和已知限制见
 [CHANGELOG.md](CHANGELOG.md)。
 
 ## License
@@ -239,5 +295,6 @@ GitHub Actions 使用 Ubuntu 和 Python 3.12。工作流执行 Ruff lint 和格�
 
 ## 文档
 
+- [v0.2.0 Release Notes](docs/release-notes-v0.2.0.md)
 - [上游项目分析](docs/upstream-analysis.md)
 - [历史实现路线图](docs/implementation-roadmap.md)

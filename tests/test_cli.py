@@ -192,7 +192,7 @@ def test_pyproject_console_script_is_exact() -> None:
     assert data["project"]["scripts"]["prompt-engineering-workbench"] == (
         "prompt_engineering_workbench.cli:main"
     )
-    assert data["project"]["version"] == "0.1.0"
+    assert data["project"]["version"] == "0.2.0"
     assert data["project"]["dependencies"] == [
         "pydantic>=2,<3",
         "openai>=1,<3",

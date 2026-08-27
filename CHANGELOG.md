@@ -2,6 +2,50 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.0] - 2026-08-27
+
+### Added
+
+- Stable root-package experiment contracts, categorized errors, and the
+  provider-neutral `ModelClient` boundary.
+- The in-memory `PromptExperimentRunner` for one structured experiment result
+  without mandatory JSON or Markdown output.
+- `LocalTaskEnvironmentProvider` with explicit tools and handlers, isolated
+  sessions, and deterministic `LocalToolExecutor` execution.
+- Deterministic single-turn `TaskInstructionUserSimulator` behavior.
+- `TaskSuccessCriteria` for final-response, exact-response, substring, and tool
+  constraints.
+- `DeterministicTaskEvaluator` with binary constraint-satisfaction outcomes.
+- Idempotent owned-resource lifecycle and fail-closed behavior after close.
+- `PromptExperimentRunnerConfig` and `create_prompt_experiment_runner()` for
+  explicit DeepSeek production composition.
+
+### Compatibility
+
+- Existing `report` CLI behavior remains unchanged: existing result JSON is
+  still loaded, analyzed, and rendered to Markdown.
+- Existing JSON persistence and Markdown export formats remain unchanged.
+- All six ablation variants retain their existing behavior.
+- Direct dependency injection retains external model-client ownership by
+  default.
+
+### Validation
+
+- 867 offline tests pass with Ruff lint, Ruff format checking, and `pip check`.
+- A user-run Real Public Runner E2E with `deepseek-v4-flash` completed one
+  expected model call, returned a valid `ExperimentResult`, satisfied its
+  deterministic criteria with `reward=1.0` and `completed=True`, created no
+  files, and closed successfully.
+
+### Known limitations
+
+- `TaskInstructionUserSimulator` is deterministic and single-turn.
+- Production evaluation checks explicit constraints only, with no semantic
+  judge, factuality judge, or partial credit.
+- DeepSeek is the only production provider adapter.
+- Prompt Vault, history, variables, and a template system are outside this
+  release.
+
 ## [0.1.0] - 2026-08-05
 
 ### Added

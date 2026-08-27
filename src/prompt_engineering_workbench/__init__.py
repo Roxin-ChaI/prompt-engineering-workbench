@@ -64,7 +64,7 @@ from prompt_engineering_workbench.user_simulator import (
     UserSimulator,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [  # noqa: RUF022 - package metadata remains the final public symbol.
     "AblationSettings",
